@@ -1,8 +1,9 @@
-name: Build Android APK and Linux Release
+name: Build & Release Msm TubeMate APK
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -11,134 +12,53 @@ permissions:
   contents: write
 
 jobs:
-  build-android:
-    name: Build Android APK
+  build-and-release:
+    name: Build & Release Android APKs
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Accept Android Licenses
+      - name: Accept Android SDK Licenses
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Get Dependencies
-        run: flutter pub get
+      - name: Make Gradle Wrapper Executable
+        run: chmod +x gradlew
 
-      - name: Build Android Release APK
-        run: |
-          flutter build apk --release --android-skip-build-dependency-validation --verbose > build_apk.log 2>&1 || {
-            echo "::group::Gradle Build Failure Log"
-            tail -n 120 build_apk.log
-            echo "::endgroup::"
-            exit 1
-          }
+      - name: Run Unit Tests & Build Release APKs
+        run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
 
-      - name: Report Build Failure Summary
-        if: failure()
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MsmTubeMate-Android-APKs
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          if [ -f build_apk.log ]; then
-            echo "### ❌ Android Build Failure Details" >> $GITHUB_STEP_SUMMARY
-            echo '```text' >> $GITHUB_STEP_SUMMARY
-            grep -B 3 -A 40 "* What went wrong:" build_apk.log >> $GITHUB_STEP_SUMMARY || tail -n 80 build_apk.log >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" app/build/outputs/apk/release/*.apk --clobber
+          else
+            gh release create "$TAG_NAME" app/build/outputs/apk/release/*.apk \
+              --title "Msm TubeMate $TAG_NAME (Native Android)" \
+              --notes "Native Kotlin + Jetpack Compose Android Release (**ORG: msm.movin 2022**).
+
+          ### Downloads
+          - **\`app-arm64-v8a-release.apk\`**: Recommended for almost all modern Android phones
+          - **\`app-armeabi-v7a-release.apk\`**: Older 32-bit Android devices
+          - **\`app-x86_64-release.apk\`**: Emulators / x86_64 devices
+          - **\`app-universal-release.apk\`**: Universal APK supporting all architectures"
           fi
-
-      - name: Upload Build Log on Failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-build-failure-log
-          path: build_apk.log
-
-      - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MsmTubeMate-Release-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
-
-  build-linux-deb:
-    name: Build Linux .deb Package
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Install Linux Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev dpkg-dev libsecret-1-dev libjsoncpp-dev
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Enable Linux Desktop
-        run: flutter config --enable-linux-desktop
-
-      - name: Get Dependencies
-        run: flutter pub get
-
-      - name: Build Linux Release
-        run: flutter build linux --release
-
-      - name: Package .deb File
-        run: |
-          mkdir -p debian_pkg/DEBIAN
-          mkdir -p debian_pkg/usr/bin
-          mkdir -p debian_pkg/usr/lib/msm_tubemate
-          mkdir -p debian_pkg/usr/share/applications
-          mkdir -p debian_pkg/usr/share/pixmaps
-
-          cp -r build/linux/x64/release/bundle/* debian_pkg/usr/lib/msm_tubemate/
-          ln -s /usr/lib/msm_tubemate/msm_tubemate debian_pkg/usr/bin/msm-tubemate
-
-          cat << 'EOF' > debian_pkg/DEBIAN/control
-          Package: msm-tubemate
-          Version: 2.0.0
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: msm.movin <support@msmmovin.com>
-          Description: Msm TubeMate - Smart Multi-Platform Media & Audio Downloader
-           ORG: msm.movin 2022. Supports 4K/2K/1080p, Playlists, MP3/M4A, Instagram, Twitter, and WhatsApp.
-          EOF
-
-          chmod 755 debian_pkg/DEBIAN
-          chmod 644 debian_pkg/DEBIAN/control
-
-          cat << 'EOF' > debian_pkg/usr/share/applications/msm-tubemate.desktop
-          [Desktop Entry]
-          Name=Msm TubeMate
-          Comment=Smart Downloader ORG: msm.movin 2022
-          Exec=msm-tubemate
-          Icon=msm-tubemate
-          Terminal=false
-          Type=Application
-          Categories=Network;AudioVideo;
-          EOF
-
-          dpkg-deb --build debian_pkg MsmTubeMate-2.0.0-amd64.deb
-
-      - name: Upload Debian Package Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MsmTubeMate-Linux-deb
-          path: MsmTubeMate-2.0.0-amd64.deb

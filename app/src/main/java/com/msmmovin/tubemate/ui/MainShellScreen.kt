@@ -1,0 +1,337 @@
+package com.msmmovin.tubemate.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.msmmovin.tubemate.data.model.DownloadStatus
+import com.msmmovin.tubemate.ui.components.AmbientGlassBackground
+import com.msmmovin.tubemate.ui.components.GlassCard
+import com.msmmovin.tubemate.ui.screens.DownloadsScreen
+import com.msmmovin.tubemate.ui.screens.ExploreScreen
+import com.msmmovin.tubemate.ui.screens.FormatSelectionBottomSheet
+import com.msmmovin.tubemate.ui.screens.PlaylistBatchBottomSheet
+import com.msmmovin.tubemate.ui.screens.SplashScreen
+import com.msmmovin.tubemate.ui.screens.StatusSaverDialog
+import com.msmmovin.tubemate.ui.screens.ToolsScreen
+import com.msmmovin.tubemate.ui.theme.GlassPalette
+
+@Composable
+fun MainShellScreen(viewModel: MainViewModel) {
+    var showSplash by remember { mutableStateOf(true) }
+
+    if (showSplash) {
+        SplashScreen(onFinished = { showSplash = false })
+        return
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showStatusSaver by remember { mutableStateOf(false) }
+
+    val query by viewModel.searchQuery.collectAsState()
+    val clipboardUrl by viewModel.clipboardUrl.collectAsState()
+    val searchResults by viewModel.searchResults.collectAsState()
+    val isSearching by viewModel.isSearching.collectAsState()
+    val searchError by viewModel.searchError.collectAsState()
+    val searchHistory by viewModel.searchHistory.collectAsState()
+    val savedSites by viewModel.savedSites.collectAsState()
+    val downloads by viewModel.downloads.collectAsState()
+    val isExtracting by viewModel.isExtracting.collectAsState()
+    val extractionResult by viewModel.extractionResult.collectAsState()
+    val engineVersion by viewModel.engineVersion.collectAsState()
+    val isUpdatingEngine by viewModel.isUpdatingEngine.collectAsState()
+    val defaultQuality by viewModel.defaultQuality.collectAsState()
+    val waTreeUri by viewModel.waTreeUri.collectAsState()
+    val wabTreeUri by viewModel.wabTreeUri.collectAsState()
+
+    val activeDownloadCount = remember(downloads) {
+        downloads.count {
+            it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.EXTRACTING ||
+                it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.MERGING
+        }
+    }
+
+    AmbientGlassBackground {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            when (selectedTab) {
+                0 -> ExploreScreen(
+                    query = query,
+                    onQueryChange = viewModel::updateSearchQuery,
+                    clipboardUrl = clipboardUrl,
+                    onDismissClipboard = viewModel::dismissClipboardBanner,
+                    onSubmitQueryOrUrl = viewModel::submitQueryOrUrl,
+                    onExtractUrl = viewModel::extractUrl,
+                    searchResults = searchResults,
+                    isSearching = isSearching,
+                    searchError = searchError,
+                    searchHistory = searchHistory,
+                    onClearHistory = viewModel::clearSearchHistory,
+                    savedSites = savedSites,
+                    onAddCustomSite = viewModel::addCustomSite,
+                    onRemoveCustomSite = viewModel::removeCustomSite,
+                    onOpenStatusSaver = { showStatusSaver = true }
+                )
+
+                1 -> DownloadsScreen(
+                    downloads = downloads,
+                    onCancel = viewModel.downloadCoordinator::cancelTask,
+                    onRetry = viewModel.downloadCoordinator::retryTask,
+                    onDelete = viewModel.downloadCoordinator::deleteTaskRecord
+                )
+
+                2 -> ToolsScreen(
+                    engineVersion = engineVersion,
+                    isUpdatingEngine = isUpdatingEngine,
+                    defaultQuality = defaultQuality,
+                    onSelectDefaultQuality = viewModel::setDefaultQuality,
+                    onOpenStatusSaver = { showStatusSaver = true },
+                    onUpdateEngine = viewModel::updateYtDlpEngine
+                )
+            }
+
+            // Floating Pill Frosted Glass Bottom Navigation Dock
+            FloatingGlassNavDock(
+                selectedTab = selectedTab,
+                activeDownloadCount = activeDownloadCount,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+            )
+
+            // Extracting Progress Overlay
+            if (isExtracting) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable(enabled = false, onClick = {}),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        fillAlpha = 0.16f,
+                        borderAccent = GlassPalette.ElectricCyan
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                color = GlassPalette.ElectricCyan,
+                                strokeWidth = 3.dp
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Parsing Formats & Qualities...",
+                                color = GlassPalette.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "YouTube 4K / Playlist / Insta / X",
+                                color = GlassPalette.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    extractionResult?.let { result ->
+        if (result.isPlaylist) {
+            PlaylistBatchBottomSheet(
+                extraction = result,
+                onDownloadSelected = { entries, format ->
+                    viewModel.startPlaylistDownload(result, entries, format)
+                    selectedTab = 1
+                },
+                onDismiss = viewModel::dismissExtractionSheet
+            )
+        } else {
+            FormatSelectionBottomSheet(
+                extraction = result,
+                onSelectFormat = { format ->
+                    viewModel.startSingleDownload(result, format)
+                    selectedTab = 1
+                },
+                onDismiss = viewModel::dismissExtractionSheet
+            )
+        }
+    }
+
+    if (showStatusSaver) {
+        StatusSaverDialog(
+            repository = viewModel.statusRepository,
+            waTreeUri = waTreeUri,
+            wabTreeUri = wabTreeUri,
+            onDismiss = { showStatusSaver = false }
+        )
+    }
+}
+
+@Composable
+private fun FloatingGlassNavDock(
+    selectedTab: Int,
+    activeDownloadCount: Int,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(28.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        GlassPalette.ModalSurface.copy(alpha = 0.88f),
+                        Color(0xFF172036).copy(alpha = 0.90f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.25f),
+                        GlassPalette.ElectricCyan.copy(alpha = 0.25f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = shape
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DockNavItem(
+            icon = Icons.Rounded.Explore,
+            label = "Explore",
+            selected = selectedTab == 0,
+            badgeCount = 0,
+            onClick = { onSelectTab(0) },
+            modifier = Modifier.weight(1f)
+        )
+        DockNavItem(
+            icon = Icons.Rounded.Download,
+            label = "Downloads",
+            selected = selectedTab == 1,
+            badgeCount = activeDownloadCount,
+            onClick = { onSelectTab(1) },
+            modifier = Modifier.weight(1f)
+        )
+        DockNavItem(
+            icon = Icons.Rounded.Build,
+            label = "Tools",
+            selected = selectedTab == 2,
+            badgeCount = 0,
+            onClick = { onSelectTab(2) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun DockNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    badgeCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillBrush = if (selected) {
+        Brush.horizontalGradient(
+            listOf(
+                GlassPalette.ElectricCyan.copy(alpha = 0.22f),
+                GlassPalette.AzureBlue.copy(alpha = 0.22f)
+            )
+        )
+    } else {
+        Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+    }
+
+    Column(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(pillBrush)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        BadgedBox(
+            badge = {
+                if (badgeCount > 0) {
+                    Badge(containerColor = GlassPalette.ElectricCyan) {
+                        Text(
+                            text = badgeCount.toString(),
+                            color = GlassPalette.DeepMidnight,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary
+        )
+    }
+}

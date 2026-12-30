@@ -1,0 +1,338 @@
+package com.msmmovin.tubemate
+
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import com.msmmovin.tubemate.config.AppConstants
+import com.msmmovin.tubemate.data.model.MediaExtractionResult
+import com.msmmovin.tubemate.ui.components.GlassAccentButton
+import com.msmmovin.tubemate.ui.screens.FormatPickerContent
+import com.msmmovin.tubemate.ui.screens.PlaylistPickerContent
+import com.msmmovin.tubemate.ui.theme.GlassPalette
+import com.msmmovin.tubemate.ui.theme.MsmTubeMateTheme
+import com.msmmovin.tubemate.util.UrlAndFileUtils
+import kotlinx.coroutines.launch
+
+/**
+ * Transparent Floating Bottom-Sheet Activity launched from Android System Share Sheet (ACTION_SEND).
+ * Lets user inspect video/audio formats & start background download directly over the source app.
+ */
+class ShareReceiverActivity : ComponentActivity() {
+
+    private var sharedUrlState by mutableStateOf<String?>(null)
+    private var isLoadingState by mutableStateOf(true)
+    private var errorState by mutableStateOf<String?>(null)
+    private var extractionState by mutableStateOf<MediaExtractionResult?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+
+        handleIncomingIntent(intent)
+
+        setContent {
+            MsmTubeMateTheme {
+                SharePopupSheetHost(
+                    sharedUrl = sharedUrlState,
+                    isLoading = isLoadingState,
+                    error = errorState,
+                    extraction = extractionState,
+                    onRetry = {
+                        sharedUrlState?.let { extractSharedUrl(it) }
+                    },
+                    onDismiss = { finish() }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) {
+            finish()
+            return
+        }
+
+        val rawText = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        }
+
+        val url = UrlAndFileUtils.extractFirstUrl(rawText)
+        if (url == null) {
+            Toast.makeText(this, "No valid media URL found to share", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
+        sharedUrlState = url
+        extractSharedUrl(url)
+    }
+
+    private fun extractSharedUrl(url: String) {
+        val app = application as MsmTubeMateApp
+        isLoadingState = true
+        errorState = null
+        extractionState = null
+
+        lifecycleScope.launch {
+            val result = app.ytDlpEngine.extractMedia(url)
+            isLoadingState = false
+            result.fold(
+                onSuccess = { extractionState = it },
+                onFailure = { errorState = it.message ?: "Failed to parse media link" }
+            )
+        }
+    }
+
+    @Composable
+    private fun SharePopupSheetHost(
+        sharedUrl: String?,
+        isLoading: Boolean,
+        error: String?,
+        extraction: MediaExtractionResult?,
+        onRetry: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        val app = application as MsmTubeMateApp
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        ) {
+            val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clip(sheetShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                GlassPalette.ModalSurface.copy(alpha = 0.97f),
+                                GlassPalette.DeepMidnight.copy(alpha = 0.98f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                GlassPalette.ElectricCyan.copy(alpha = 0.65f),
+                                GlassPalette.AzureBlue.copy(alpha = 0.25f)
+                            )
+                        ),
+                        shape = sheetShape
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+            ) {
+                when {
+                    isLoading -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${AppConstants.APP_NAME} Quick Download",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GlassPalette.ElectricCyan
+                                )
+                                IconButton(onClick = onDismiss) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close",
+                                        tint = GlassPalette.TextSecondary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            CircularProgressIndicator(
+                                color = GlassPalette.ElectricCyan,
+                                strokeWidth = 3.dp
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Analyzing Video / Audio Formats...",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GlassPalette.TextPrimary
+                            )
+                            if (!sharedUrl.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = sharedUrl,
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
+                    }
+
+                    error != null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = GlassPalette.CoralAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Could Not Extract Link",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GlassPalette.TextPrimary
+                                    )
+                                }
+                                IconButton(onClick = onDismiss) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close",
+                                        tint = GlassPalette.TextSecondary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = error,
+                                fontSize = 12.sp,
+                                color = GlassPalette.TextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            GlassAccentButton(
+                                onClick = onRetry,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Retry Extraction",
+                                    color = GlassPalette.DeepMidnight,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    extraction != null -> {
+                        if (extraction.isPlaylist) {
+                            PlaylistPickerContent(
+                                extraction = extraction,
+                                onDownloadSelected = { entries, format ->
+                                    app.downloadCoordinator.enqueuePlaylistBatch(
+                                        entries,
+                                        format,
+                                        extraction.platform
+                                    )
+                                    Toast.makeText(
+                                        this@ShareReceiverActivity,
+                                        "Queued ${entries.size} tracks in background",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    finish()
+                                },
+                                onDismiss = onDismiss
+                            )
+                        } else {
+                            FormatPickerContent(
+                                extraction = extraction,
+                                onSelectFormat = { format ->
+                                    app.downloadCoordinator.enqueueSingle(extraction, format)
+                                    Toast.makeText(
+                                        this@ShareReceiverActivity,
+                                        "Downloading ${format.label} in background",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    finish()
+                                },
+                                onDismiss = onDismiss
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

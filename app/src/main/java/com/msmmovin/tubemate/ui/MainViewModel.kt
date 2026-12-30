@@ -1,0 +1,216 @@
+package com.msmmovin.tubemate.ui
+
+import android.app.Application
+import android.widget.Toast
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.msmmovin.tubemate.MsmTubeMateApp
+import com.msmmovin.tubemate.data.model.DownloadItem
+import com.msmmovin.tubemate.data.model.MediaExtractionResult
+import com.msmmovin.tubemate.data.model.MediaFormatOption
+import com.msmmovin.tubemate.data.model.PlaylistEntryItem
+import com.msmmovin.tubemate.data.model.SavedSite
+import com.msmmovin.tubemate.data.model.SearchResultItem
+import com.msmmovin.tubemate.util.UrlAndFileUtils
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as MsmTubeMateApp
+    val storageManager = app.storageManager
+    val ytDlpEngine = app.ytDlpEngine
+    val downloadCoordinator = app.downloadCoordinator
+    val statusRepository = app.statusRepository
+
+    val downloads: StateFlow<List<DownloadItem>> = downloadCoordinator.downloads
+
+    val searchHistory: StateFlow<List<String>> = storageManager.searchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedSites: StateFlow<List<SavedSite>> = storageManager.savedSitesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val defaultQuality: StateFlow<String> = storageManager.defaultQualityFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "720p")
+
+    val waTreeUri: StateFlow<String?> = storageManager.whatsappTreeUriFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val wabTreeUri: StateFlow<String?> = storageManager.whatsappBusinessTreeUriFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _clipboardUrl = MutableStateFlow<String?>(null)
+    val clipboardUrl: StateFlow<String?> = _clipboardUrl.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<SearchResultItem>>(emptyList())
+    val searchResults: StateFlow<List<SearchResultItem>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _isExtracting = MutableStateFlow(false)
+    val isExtracting: StateFlow<Boolean> = _isExtracting.asStateFlow()
+
+    private val _extractionResult = MutableStateFlow<MediaExtractionResult?>(null)
+    val extractionResult: StateFlow<MediaExtractionResult?> = _extractionResult.asStateFlow()
+
+    private val _engineVersion = MutableStateFlow("Checking...")
+    val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
+
+    private val _isUpdatingEngine = MutableStateFlow(false)
+    val isUpdatingEngine: StateFlow<Boolean> = _isUpdatingEngine.asStateFlow()
+
+    private var lastIgnoredClipboardUrl: String? = null
+
+    init {
+        refreshEngineVersion()
+    }
+
+    fun refreshEngineVersion() {
+        viewModelScope.launch {
+            _engineVersion.value = ytDlpEngine.getEngineVersion()
+        }
+    }
+
+    fun updateSearchQuery(value: String) {
+        _searchQuery.value = value
+    }
+
+    fun onClipboardDetected(rawText: String?) {
+        val url = UrlAndFileUtils.extractFirstUrl(rawText) ?: return
+        if (url == lastIgnoredClipboardUrl) return
+        _clipboardUrl.value = url
+    }
+
+    fun dismissClipboardBanner() {
+        lastIgnoredClipboardUrl = _clipboardUrl.value
+        _clipboardUrl.value = null
+    }
+
+    fun submitQueryOrUrl(input: String) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+
+        if (UrlAndFileUtils.isHttpUrl(trimmed)) {
+            extractUrl(trimmed)
+        } else {
+            searchYouTube(trimmed)
+        }
+    }
+
+    fun searchYouTube(query: String) {
+        viewModelScope.launch {
+            _isSearching.value = true
+            _searchError.value = null
+            storageManager.addSearchQuery(query)
+
+            val res = ytDlpEngine.searchYouTube(query, limit = 15)
+            _isSearching.value = false
+            res.fold(
+                onSuccess = { list ->
+                    _searchResults.value = list
+                    if (list.isEmpty()) {
+                        _searchError.value = "No videos found for \"$query\"."
+                    }
+                },
+                onFailure = { err ->
+                    _searchError.value = "Search failed: ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun extractUrl(url: String) {
+        viewModelScope.launch {
+            _clipboardUrl.value = null
+            lastIgnoredClipboardUrl = url
+            _isExtracting.value = true
+            val res = ytDlpEngine.extractMedia(url)
+            _isExtracting.value = false
+            res.fold(
+                onSuccess = { result ->
+                    _extractionResult.value = result
+                },
+                onFailure = { err ->
+                    Toast.makeText(
+                        app,
+                        "Could not extract media: ${err.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
+    }
+
+    fun dismissExtractionSheet() {
+        _extractionResult.value = null
+    }
+
+    fun startSingleDownload(extraction: MediaExtractionResult, format: MediaFormatOption) {
+        downloadCoordinator.enqueueSingle(extraction, format)
+        _extractionResult.value = null
+        Toast.makeText(app, "Downloading: ${extraction.title}", Toast.LENGTH_SHORT).show()
+    }
+
+    fun startPlaylistDownload(
+        extraction: MediaExtractionResult,
+        entries: List<PlaylistEntryItem>,
+        format: MediaFormatOption
+    ) {
+        downloadCoordinator.enqueuePlaylistBatch(entries, format, extraction.platform)
+        _extractionResult.value = null
+        Toast.makeText(app, "Queued ${entries.size} tracks", Toast.LENGTH_SHORT).show()
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            storageManager.clearSearchHistory()
+        }
+    }
+
+    fun addCustomSite(name: String, url: String) {
+        viewModelScope.launch {
+            storageManager.addSavedSite(name, url)
+        }
+    }
+
+    fun removeCustomSite(siteId: String) {
+        viewModelScope.launch {
+            storageManager.removeSavedSite(siteId)
+        }
+    }
+
+    fun setDefaultQuality(quality: String) {
+        viewModelScope.launch {
+            storageManager.setDefaultQuality(quality)
+        }
+    }
+
+    fun updateYtDlpEngine() {
+        viewModelScope.launch {
+            _isUpdatingEngine.value = true
+            val res = ytDlpEngine.updateEngine()
+            _isUpdatingEngine.value = false
+            _engineVersion.value = ytDlpEngine.getEngineVersion()
+            Toast.makeText(
+                app,
+                res.fold(
+                    onSuccess = { it },
+                    onFailure = { "Update failed: ${it.message}" }
+                ),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+}

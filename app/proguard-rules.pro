@@ -1,0 +1,4 @@
+# Msm TubeMate ProGuard / R8 Rules
+-keep class com.yausername.** { *; }
+-dontwarn com.yausername.**
+-keep class com.msmmovin.tubemate.data.model.** { *; }

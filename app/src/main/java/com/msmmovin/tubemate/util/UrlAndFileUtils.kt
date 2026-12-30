@@ -1,0 +1,117 @@
+package com.msmmovin.tubemate.util
+
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.os.Environment
+import androidx.core.content.FileProvider
+import com.msmmovin.tubemate.config.AppConstants
+import java.io.File
+import java.util.Locale
+
+object UrlAndFileUtils {
+
+    private val URL_REGEX = Regex("""https?://[^\s<>"'\])+]+""", RegexOption.IGNORE_CASE)
+
+    fun extractFirstUrl(rawText: String?): String? {
+        if (rawText.isNullOrBlank()) return null
+        val match = URL_REGEX.find(rawText.trim()) ?: return null
+        return match.value.trimEnd('.', ',', ';', ')', ']')
+    }
+
+    fun isHttpUrl(input: String): Boolean {
+        val trimmed = input.trim().lowercase()
+        return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+    }
+
+    fun sanitizeFileName(name: String, maxLength: Int = 80): String {
+        val cleaned = name
+            .replace(Regex("""[\\/:*?"<>|\r\n\t]"""), "_")
+            .replace(Regex("""_+"""), "_")
+            .trim('_', ' ')
+        val fallback = if (cleaned.isBlank()) "MsmTubeMate_${System.currentTimeMillis()}" else cleaned
+        return if (fallback.length > maxLength) fallback.substring(0, maxLength).trimEnd('_', ' ') else fallback
+    }
+
+    fun getPublicDownloadDir(): File {
+        val base = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val folder = File(base, AppConstants.DOWNLOAD_FOLDER_NAME)
+        if (!folder.exists()) {
+            folder.mkdirs()
+        }
+        return folder
+    }
+
+    fun scanMediaFile(context: Context, file: File) {
+        if (file.exists()) {
+            MediaScannerConnection.scanFile(
+                context,
+                arrayOf(file.absolutePath),
+                null,
+                null
+            )
+        }
+    }
+
+    fun shareLocalFile(context: Context, file: File, mimeType: String) {
+        if (!file.exists()) return
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, "Downloaded with ${AppConstants.APP_NAME} (${AppConstants.ORG_COPYRIGHT})")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share via")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+    }
+
+    fun shareText(context: Context, text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(intent, "Share ${AppConstants.APP_NAME}")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+    }
+
+    fun formatBytes(bytes: Long?): String {
+        if (bytes == null || bytes <= 0L) return "Auto size"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+            mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+            else -> String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+        }
+    }
+
+    fun formatDuration(seconds: Long): String {
+        if (seconds <= 0L) return "--:--"
+        val hrs = seconds / 3600
+        val mins = (seconds % 3600) / 60
+        val secs = seconds % 60
+        return if (hrs > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
+    fun formatViews(views: Long): String {
+        if (views <= 0L) return ""
+        return when {
+            views >= 1_000_000_000 -> String.format(Locale.US, "%.1fB views", views / 1_000_000_000.0)
+            views >= 1_000_000 -> String.format(Locale.US, "%.1fM views", views / 1_000_000.0)
+            views >= 1_000 -> String.format(Locale.US, "%.1fK views", views / 1_000.0)
+            else -> "$views views"
+        }
+    }
+}
