@@ -296,7 +296,7 @@ fun FormatPickerContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Video Formats (MP4 • HD / 2K / 4K)",
+                    text = "Video Formats (MP4 • Available Qualities)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = GlassPalette.TextPrimary

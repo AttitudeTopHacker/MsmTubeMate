@@ -65,11 +65,24 @@ object UrlAndFileUtils {
 
     fun sanitizeFileName(name: String, maxLength: Int = 80): String {
         val cleaned = name
-            .replace(Regex("""[\\/:*?"<>|\r\n\t]"""), "_")
+            .replace(Regex("""[%\\/:*?"<>|\r\n\t]"""), "_")
             .replace(Regex("""_+"""), "_")
-            .trim('_', ' ')
+            .trim('_', ' ', '-')
         val fallback = if (cleaned.isBlank()) "MsmTubeMate_${System.currentTimeMillis()}" else cleaned
         return if (fallback.length > maxLength) fallback.substring(0, maxLength).trimEnd('_', ' ') else fallback
+    }
+
+    fun copyImageToAppIconsDir(context: Context, sourceUri: Uri): String? {
+        return runCatching {
+            val iconsDir = File(context.filesDir, "site_icons").apply { mkdirs() }
+            val dest = File(iconsDir, "site_icon_${System.currentTimeMillis()}.png")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                dest.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+        }.getOrNull()
     }
 
     fun getPublicDownloadDir(): File {

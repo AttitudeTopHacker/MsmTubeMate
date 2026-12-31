@@ -130,5 +130,7 @@ data class SavedSite(
     val name: String,
     val url: String,
     val accentHex: Long,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val iconKey: String = "",
+    val customIconPath: String = ""
 )

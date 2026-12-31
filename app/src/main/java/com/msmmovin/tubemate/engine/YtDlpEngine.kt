@@ -22,9 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import java.io.File
 
 class YtDlpEngine(
     private val context: Context,
@@ -33,6 +31,7 @@ class YtDlpEngine(
 
     companion object {
         private const val TAG = "YtDlpEngine"
+        private const val FALLBACK_PLAYER_ARGS = "youtube:player_client=android,tv"
     }
 
     private val initMutex = Mutex()
@@ -43,6 +42,7 @@ class YtDlpEngine(
     private val _initError = MutableStateFlow<String?>(null)
     val initError: StateFlow<String?> = _initError.asStateFlow()
 
+    @Volatile
     private var sessionAutoUpdated = false
 
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
@@ -82,21 +82,40 @@ class YtDlpEngine(
     }
 
     private suspend fun updateEngineInternal(): Result<String> = updateMutex.withLock {
-        runCatching {
-            val status = YoutubeDL.getInstance().updateYoutubeDL(
-                context,
-                YoutubeDL.UpdateChannel.STABLE
-            )
-            sessionAutoUpdated = true
-            storageManager.markEngineUpdatedNow()
-            val ver = YoutubeDL.getInstance().version(context) ?: "latest"
-            when (status) {
-                YoutubeDL.UpdateStatus.DONE -> "yt-dlp updated to $ver"
-                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Already up to date ($ver)"
-                else -> "Engine synced ($ver)"
+        val channels = listOf(YoutubeDL.UpdateChannel.NIGHTLY, YoutubeDL.UpdateChannel.STABLE)
+        var lastError: Throwable? = null
+        for (channel in channels) {
+            val res = runCatching {
+                val status = YoutubeDL.getInstance().updateYoutubeDL(context, channel)
+                sessionAutoUpdated = true
+                storageManager.markEngineUpdatedNow()
+                val ver = YoutubeDL.getInstance().version(context) ?: "latest"
+                when (status) {
+                    YoutubeDL.UpdateStatus.DONE -> "yt-dlp updated to $ver"
+                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Already up to date ($ver)"
+                    else -> "Engine synced ($ver)"
+                }
             }
-        }.onFailure { err ->
-            Log.w(TAG, "Auto-update yt-dlp failed: ${err.message}")
+            if (res.isSuccess) return@withLock res
+            lastError = res.exceptionOrNull()
+            Log.w(TAG, "Update on $channel failed: ${lastError?.message}")
+        }
+        Result.failure(lastError ?: IllegalStateException("Engine update failed"))
+    }
+
+    private fun applyCommonOptions(
+        request: YoutubeDLRequest,
+        playerClientArgs: String? = null
+    ) {
+        request.addOption("--no-warnings")
+        request.addOption("--no-check-certificates")
+        val qjsFile = File(context.applicationInfo.nativeLibraryDir, "libqjs.so")
+        if (qjsFile.exists()) {
+            request.addOption("--js-runtimes", "quickjs:${qjsFile.absolutePath}")
+            request.addOption("--remote-components", "ejs:github")
+        }
+        if (!playerClientArgs.isNullOrBlank()) {
+            request.addOption("--extractor-args", playerClientArgs)
         }
     }
 
@@ -109,8 +128,8 @@ class YtDlpEngine(
                 val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
                     addOption("--dump-single-json")
                     addOption("--flat-playlist")
-                    addOption("--no-warnings")
                     addOption("--ignore-errors")
+                    applyCommonOptions(this)
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 val jsonText = extractJsonPayload(response.out)
@@ -173,51 +192,65 @@ class YtDlpEngine(
             UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
         } else null
 
-        // Fast YouTube oEmbed lookup (~300ms) ensures real title & thumbnail even if yt-dlp needs fallback
-        val oEmbedMeta = if (!isPlaylistTarget && platform == PlatformType.YOUTUBE) {
-            fetchYouTubeOEmbed(targetUrl)
-        } else null
-
         if (!ensureInitialized()) {
-            if (oEmbedMeta != null) {
-                return@withContext Result.success(
-                    buildFallbackYouTubeResult(targetUrl, videoId, oEmbedMeta, associatedPlaylistUrl)
-                )
-            }
             return@withContext Result.failure(IllegalStateException(_initError.value ?: "Engine unavailable"))
         }
 
-        // Attempt 1: Full yt-dlp extraction
-        var ytdlpResult = runYtDlpExtract(targetUrl, isPlaylistTarget, associatedPlaylistUrl, videoId)
+        // Attempt 1: Full extraction with QuickJS + EJS
+        var result = runYtDlpExtract(
+            targetUrl = targetUrl,
+            isPlaylistTarget = isPlaylistTarget,
+            associatedPlaylistUrl = associatedPlaylistUrl,
+            fallbackVideoId = videoId,
+            playerClientArgs = null
+        )
 
-        // If first attempt failed on YouTube and we haven't updated yt-dlp this session, update & retry once!
-        if (ytdlpResult.isFailure && !sessionAutoUpdated) {
+        // Attempt 2: Update yt-dlp engine once and retry
+        if (result.isFailure && !sessionAutoUpdated) {
             val updateRes = updateEngineInternal()
             if (updateRes.isSuccess) {
-                ytdlpResult = runYtDlpExtract(targetUrl, isPlaylistTarget, associatedPlaylistUrl, videoId)
+                result = runYtDlpExtract(
+                    targetUrl = targetUrl,
+                    isPlaylistTarget = isPlaylistTarget,
+                    associatedPlaylistUrl = associatedPlaylistUrl,
+                    fallbackVideoId = videoId,
+                    playerClientArgs = null
+                )
             }
         }
 
-        // If yt-dlp still failed on a single YouTube video while oEmbed succeeded, return clean format sheet via fallback!
-        if (ytdlpResult.isFailure && oEmbedMeta != null && !isPlaylistTarget) {
-            return@withContext Result.success(
-                buildFallbackYouTubeResult(targetUrl, videoId, oEmbedMeta, associatedPlaylistUrl)
+        // Attempt 3: Fallback YouTube client (android/tv) if default web/EJS still fails
+        if (result.isFailure && platform == PlatformType.YOUTUBE) {
+            val fallbackRes = runYtDlpExtract(
+                targetUrl = targetUrl,
+                isPlaylistTarget = isPlaylistTarget,
+                associatedPlaylistUrl = associatedPlaylistUrl,
+                fallbackVideoId = videoId,
+                playerClientArgs = FALLBACK_PLAYER_ARGS
             )
+            if (fallbackRes.isSuccess) {
+                result = fallbackRes
+            }
         }
 
-        ytdlpResult
+        result.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { err ->
+                Result.failure(IllegalStateException(extractCleanError(err)))
+            }
+        )
     }
 
     private fun runYtDlpExtract(
         targetUrl: String,
         isPlaylistTarget: Boolean,
         associatedPlaylistUrl: String?,
-        fallbackVideoId: String?
+        fallbackVideoId: String?,
+        playerClientArgs: String?
     ): Result<MediaExtractionResult> = runCatching {
         val request = YoutubeDLRequest(targetUrl).apply {
             addOption("--dump-single-json")
-            addOption("--no-warnings")
-            addOption("--no-check-certificates")
+            applyCommonOptions(this, playerClientArgs)
             if (isPlaylistTarget) {
                 addOption("--flat-playlist")
                 addOption("--playlist-items", "1-50")
@@ -269,14 +302,15 @@ class YtDlpEngine(
                 isPlaylist = true,
                 playlistEntries = entries,
                 audioFormats = buildDefaultAudioFormats(0L),
-                videoFormats = buildVideoFormatsFromJson(null, 0L)
+                videoFormats = buildPlaylistBatchVideoFormats()
             )
         } else {
             val duration = root.optLong("duration", 0L)
             val formatsArr = root.optJSONArray("formats")
             val parsedId = root.optString("id").ifBlank { fallbackVideoId.orEmpty() }
+            val videoFormats = buildRealVideoFormatsFromJson(formatsArr, root, duration)
             MediaExtractionResult(
-                title = root.optString("title", "YouTube Video"),
+                title = root.optString("title", "Media Video"),
                 uploader = root.optString("uploader").ifBlank {
                     root.optString("channel", platform.displayName)
                 },
@@ -288,59 +322,9 @@ class YtDlpEngine(
                 associatedPlaylistUrl = associatedPlaylistUrl,
                 playlistEntries = emptyList(),
                 audioFormats = buildDefaultAudioFormats(duration),
-                videoFormats = buildVideoFormatsFromJson(formatsArr, duration)
+                videoFormats = videoFormats
             )
         }
-    }
-
-    private data class OEmbedMetadata(
-        val title: String,
-        val authorName: String,
-        val thumbnailUrl: String
-    )
-
-    private fun fetchYouTubeOEmbed(videoUrl: String): OEmbedMetadata? {
-        return runCatching {
-            val encoded = URLEncoder.encode(videoUrl, "UTF-8")
-            val conn = URL("https://www.youtube.com/oembed?url=$encoded&format=json").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000
-            conn.readTimeout = 4000
-            conn.requestMethod = "GET"
-            if (conn.responseCode == 200) {
-                val body = conn.inputStream.bufferedReader().readText()
-                val json = JSONObject(body)
-                OEmbedMetadata(
-                    title = json.optString("title", "YouTube Video"),
-                    authorName = json.optString("author_name", "YouTube"),
-                    thumbnailUrl = json.optString("thumbnail_url", "")
-                )
-            } else {
-                null
-            }
-        }.getOrNull()
-    }
-
-    private fun buildFallbackYouTubeResult(
-        targetUrl: String,
-        videoId: String?,
-        meta: OEmbedMetadata,
-        associatedPlaylistUrl: String?
-    ): MediaExtractionResult {
-        val thumb = meta.thumbnailUrl.ifBlank {
-            if (!videoId.isNullOrBlank()) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
-        }
-        return MediaExtractionResult(
-            title = meta.title,
-            uploader = meta.authorName,
-            durationSeconds = 0L,
-            thumbnailUrl = thumb,
-            webpageUrl = targetUrl,
-            platform = PlatformType.YOUTUBE,
-            isPlaylist = false,
-            associatedPlaylistUrl = associatedPlaylistUrl,
-            audioFormats = buildDefaultAudioFormats(0L),
-            videoFormats = buildVideoFormatsFromJson(null, 0L)
-        )
     }
 
     fun executeDownload(
@@ -351,53 +335,119 @@ class YtDlpEngine(
         fastFragments: Boolean = true,
         onProgress: (Float, Long, String) -> Unit
     ) {
-        val request = YoutubeDLRequest(url).apply {
+        fun buildRequest(
+            selector: String,
+            useFragments: Boolean,
+            playerClientArgs: String?
+        ): YoutubeDLRequest = YoutubeDLRequest(url).apply {
             addOption("-o", outputTemplate)
             addOption("--no-playlist")
-            addOption("--no-warnings")
-            addOption("--no-check-certificates")
+            addOption("--no-mtime")
+            addOption("--no-part")
+            addOption("--force-overwrites")
             addOption("--newline")
-            if (fastFragments) {
+            applyCommonOptions(this, playerClientArgs)
+
+            if (useFragments) {
                 addOption("-N", "4")
             }
 
             if (format.category == MediaCategory.AUDIO) {
-                addOption("-f", format.ytDlpFormatSelector)
+                addOption("-f", selector)
                 addOption("-x")
-                format.audioExtractFormat?.let { addOption("--audio-format", it) }
-                format.audioQualityArg?.let { addOption("--audio-quality", it) }
+                val audioFmt = format.audioExtractFormat ?: "mp3"
+                addOption("--audio-format", audioFmt)
+                if (!audioFmt.equals("m4a", ignoreCase = true)) {
+                    format.audioQualityArg?.let { addOption("--audio-quality", it) }
+                }
             } else {
-                addOption("-f", format.ytDlpFormatSelector)
+                addOption("-f", selector)
                 addOption("--merge-output-format", "mp4")
             }
         }
 
+        // Attempt 1: Exact requested selector + user settings
         try {
-            YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
-                onProgress(progress, etaInSeconds, line)
-            }
-        } catch (t: Throwable) {
-            // Auto-update yt-dlp and retry once if YouTube extractor changed
+            YoutubeDL.getInstance().execute(
+                buildRequest(format.ytDlpFormatSelector, fastFragments, null),
+                processId,
+                onProgress
+            )
+            return
+        } catch (firstErr: Throwable) {
+            Log.w(TAG, "Download attempt 1 failed: ${firstErr.message}")
+
+            // Attempt 2: Update yt-dlp if needed and retry cleanly without -N 4
             if (!sessionAutoUpdated) {
                 val updated = runCatching {
-                    YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+                    val channel = YoutubeDL.UpdateChannel.NIGHTLY
+                    YoutubeDL.getInstance().updateYoutubeDL(context, channel)
                     sessionAutoUpdated = true
                     true
-                }.getOrDefault(false)
+                }.getOrElse {
+                    runCatching {
+                        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+                        sessionAutoUpdated = true
+                        true
+                    }.getOrDefault(false)
+                }
                 if (updated) {
-                    YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
-                        onProgress(progress, etaInSeconds, line)
+                    runCatching {
+                        YoutubeDL.getInstance().execute(
+                            buildRequest(format.ytDlpFormatSelector, false, null),
+                            processId,
+                            onProgress
+                        )
+                        return
                     }
-                    return
                 }
             }
-            throw t
+
+            // Attempt 3: Disable concurrent fragment splitting & try resilient fallback player_client + selector
+            val fallbackSelector = if (format.category == MediaCategory.AUDIO) {
+                "bestaudio[ext=m4a]/bestaudio/best"
+            } else {
+                // Keep resolution ceiling if present in label, otherwise safe combined/merged MP4
+                val resCap = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
+                    .find(format.label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (resCap != null) {
+                    "${format.ytDlpFormatSelector}/bestvideo[height<=$resCap]+bestaudio/best[height<=$resCap]/best"
+                } else {
+                    "bestvideo+bestaudio/best[ext=mp4]/best"
+                }
+            }
+
+            val clientArgs = if (PlatformType.detect(url) == PlatformType.YOUTUBE) FALLBACK_PLAYER_ARGS else null
+            try {
+                YoutubeDL.getInstance().execute(
+                    buildRequest(fallbackSelector, false, clientArgs),
+                    processId,
+                    onProgress
+                )
+                return
+            } catch (finalErr: Throwable) {
+                throw IllegalStateException(extractCleanError(finalErr), finalErr)
+            }
         }
     }
 
     fun cancelDownload(processId: String): Boolean {
         return runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
             .getOrDefault(false)
+    }
+
+    fun extractCleanError(throwable: Throwable): String {
+        val msg = throwable.message.orEmpty()
+        val errorLine = msg.lineSequence()
+            .lastOrNull { "ERROR:" in it }
+            ?.substringAfter("ERROR:")
+            ?.trim()
+        val nonWarningLine = msg.lineSequence()
+            .map { it.trim() }
+            .lastOrNull { it.isNotBlank() && !it.startsWith("WARNING:", ignoreCase = true) }
+        return (errorLine?.takeIf { it.isNotBlank() }
+            ?: nonWarningLine?.takeIf { it.isNotBlank() }
+            ?: "Extraction or download error").take(140)
     }
 
     private fun extractJsonPayload(rawOut: String): String {
@@ -430,13 +480,13 @@ class YtDlpEngine(
         return listOf(
             MediaFormatOption(
                 id = "m4a_128",
-                label = "Fast M4A (128K)",
-                subtitle = "Mobile Audio",
+                label = "Fast M4A",
+                subtitle = "Original AAC Audio",
                 category = MediaCategory.AUDIO,
                 extension = "m4a",
-                ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio",
+                ytDlpFormatSelector = "bestaudio[ext=m4a]/bestaudio/best",
                 audioExtractFormat = "m4a",
-                audioQualityArg = "128K",
+                audioQualityArg = null,
                 estimatedSizeBytes = estimateBytes(128),
                 isPrimary = true
             ),
@@ -491,158 +541,216 @@ class YtDlpEngine(
         )
     }
 
-    private fun buildVideoFormatsFromJson(
+    private fun buildPlaylistBatchVideoFormats(): List<MediaFormatOption> {
+        return listOf(
+            MediaFormatOption(
+                id = "pl_360",
+                label = "360p Fast",
+                subtitle = "Playlist Video MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_480",
+                label = "480p SD",
+                subtitle = "Playlist Video MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_720",
+                label = "720p HD",
+                subtitle = "Playlist HD MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_1080",
+                label = "1080p Full HD",
+                subtitle = "Playlist FHD MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+                isPrimary = true
+            )
+        )
+    }
+
+    private data class CandidateVideoStream(
+        val formatId: String,
+        val bucket: Int,
+        val isPortrait: Boolean,
+        val hasAudio: Boolean,
+        val isMp4Container: Boolean,
+        val fps: Double,
+        val tbr: Double,
+        val estimatedBytes: Long
+    )
+
+    /**
+     * Emits ONLY the real video qualities actually present in the extracted video's stream list
+     * (covering whatever exists between 144p and 4K, without fabricating nonexistent resolutions).
+     */
+    private fun buildRealVideoFormatsFromJson(
         formatsArr: JSONArray?,
+        rootObj: JSONObject,
         durationSeconds: Long
     ): List<MediaFormatOption> {
-        val availableHeights = mutableSetOf<Int>()
-        val sizeByHeight = mutableMapOf<Int, Long>()
         var bestAudioBytes = 0L
+        val candidatesByBucket = mutableMapOf<Int, MutableList<CandidateVideoStream>>()
 
         if (formatsArr != null) {
             for (i in 0 until formatsArr.length()) {
                 val f = formatsArr.optJSONObject(i) ?: continue
+                val ext = f.optString("ext", "").lowercase()
+                if (ext == "mhtml") continue
+
                 val vcodec = f.optString("vcodec", "none")
                 val acodec = f.optString("acodec", "none")
-                val height = f.optInt("height", 0)
                 val size = f.optLong("filesize", 0L).let {
                     if (it > 0L) it else f.optLong("filesize_approx", 0L)
                 }
 
                 if (vcodec == "none" && acodec != "none") {
                     if (size > bestAudioBytes) bestAudioBytes = size
-                } else if (vcodec != "none" && height > 0) {
-                    availableHeights.add(height)
-                    val combinedSize = if (acodec == "none" && size > 0L) size + bestAudioBytes else size
-                    val existing = sizeByHeight[height] ?: 0L
-                    if (combinedSize > existing) {
-                        sizeByHeight[height] = combinedSize
-                    }
+                    continue
                 }
+                if (vcodec == "none") continue
+
+                val formatId = f.optString("format_id", "").trim()
+                if (formatId.isBlank()) continue
+
+                val width = f.optInt("width", 0)
+                val height = f.optInt("height", 0)
+                val res = when {
+                    width > 0 && height > 0 -> minOf(width, height)
+                    height > 0 -> height
+                    width > 0 -> width
+                    else -> 0
+                }
+                if (res <= 0) continue
+
+                val bucket = when {
+                    res <= 160 -> 144
+                    res <= 260 -> 240
+                    res <= 380 -> 360
+                    res <= 520 -> 480
+                    res <= 760 -> 720
+                    res <= 1120 -> 1080
+                    res <= 1500 -> 1440
+                    else -> 2160
+                }
+
+                val hasAudio = acodec != "none"
+                val combinedBytes = when {
+                    size > 0L && !hasAudio -> size + bestAudioBytes
+                    size > 0L -> size
+                    else -> 0L
+                }
+
+                candidatesByBucket.getOrPut(bucket) { mutableListOf() }.add(
+                    CandidateVideoStream(
+                        formatId = formatId,
+                        bucket = bucket,
+                        isPortrait = height > width && width > 0,
+                        hasAudio = hasAudio,
+                        isMp4Container = ext == "mp4",
+                        fps = f.optDouble("fps", 30.0),
+                        tbr = f.optDouble("tbr", 0.0),
+                        estimatedBytes = combinedBytes
+                    )
+                )
             }
         }
 
-        fun estSizeForHeight(height: Int): Long? {
-            sizeByHeight[height]?.takeIf { it > 0L }?.let { return it }
-            sizeByHeight.entries
-                .firstOrNull { kotlin.math.abs(it.key - height) <= 40 }
-                ?.value
-                ?.takeIf { it > 0L }
-                ?.let { return it }
-            if (durationSeconds <= 0L) return null
-            val kbps = when (height) {
-                2160 -> 14000L
-                1440 -> 8000L
-                1080 -> 3800L
-                720 -> 2000L
-                480 -> 950L
-                360 -> 550L
-                240 -> 320L
-                else -> 180L
+        if (candidatesByBucket.isEmpty()) {
+            // Single direct stream URL (e.g. X/Instagram without separate formats array)
+            val width = rootObj.optInt("width", 0)
+            val height = rootObj.optInt("height", 0)
+            val singleRes = when {
+                width > 0 && height > 0 -> minOf(width, height)
+                height > 0 -> height
+                else -> 0
             }
-            return (durationSeconds * kbps * 1000L) / 8L
-        }
-
-        val allTiers = listOf(
-            MediaFormatOption(
-                id = "vid_360",
-                label = "360p Fast",
-                subtitle = "Video MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio/best[height<=360]/best",
-                estimatedSizeBytes = estSizeForHeight(360),
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "vid_720",
-                label = "720p HD",
-                subtitle = "HD Video MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
-                estimatedSizeBytes = estSizeForHeight(720),
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "vid_1080",
-                label = "1080p Full HD",
-                subtitle = "Full HD MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-                estimatedSizeBytes = estSizeForHeight(1080),
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "vid_best",
-                label = "Best Source",
-                subtitle = "Max Quality MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo+bestaudio/best",
-                estimatedSizeBytes = sizeByHeight.values.maxOrNull()?.takeIf { it > 0L },
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "vid_144",
-                label = "144p Saver",
-                subtitle = "Minimal Data MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=144]+bestaudio/best[height<=144]/worst",
-                estimatedSizeBytes = estSizeForHeight(144),
-                isPrimary = false
-            ),
-            MediaFormatOption(
-                id = "vid_240",
-                label = "240p Low",
-                subtitle = "Smooth MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=240]+bestaudio/best[height<=240]",
-                estimatedSizeBytes = estSizeForHeight(240),
-                isPrimary = false
-            ),
-            MediaFormatOption(
-                id = "vid_480",
-                label = "480p SD",
-                subtitle = "Balanced MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio/best[height<=480]/best",
-                estimatedSizeBytes = estSizeForHeight(480),
-                isPrimary = false
-            ),
-            MediaFormatOption(
-                id = "vid_1440",
-                label = "2K 1440p",
-                subtitle = "Quad HD MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio/best[height<=1440]",
-                estimatedSizeBytes = estSizeForHeight(1440),
-                isPrimary = false
-            ),
-            MediaFormatOption(
-                id = "vid_2160",
-                label = "4K 2160p",
-                subtitle = "Ultra HD MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio/best[height<=2160]",
-                estimatedSizeBytes = estSizeForHeight(2160),
-                isPrimary = false
+            val label = if (singleRes > 0) "${singleRes}p MP4" else "Original Quality"
+            return listOf(
+                MediaFormatOption(
+                    id = "vid_original",
+                    label = label,
+                    subtitle = "Real Source MP4",
+                    category = MediaCategory.VIDEO,
+                    extension = "mp4",
+                    ytDlpFormatSelector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                    estimatedSizeBytes = rootObj.optLong("filesize", 0L).takeIf { it > 0L },
+                    isPrimary = true
+                )
             )
-        )
+        }
 
-        val maxHeight = availableHeights.maxOrNull() ?: 2160
-        return allTiers.filter { opt ->
-            when (opt.id) {
-                "vid_2160" -> availableHeights.isEmpty() || maxHeight >= 1800
-                "vid_1440" -> availableHeights.isEmpty() || maxHeight >= 1200
-                else -> true
+        val orderedBuckets = candidatesByBucket.keys.sorted()
+        return orderedBuckets.map { bucket ->
+            val streams = candidatesByBucket.getValue(bucket)
+            val best = streams.maxWithOrNull(
+                compareBy<CandidateVideoStream>(
+                    { it.isMp4Container },
+                    { it.hasAudio && bucket <= 480 },
+                    { it.fps >= 50.0 },
+                    { it.estimatedBytes > 0L },
+                    { it.tbr }
+                )
+            )!!
+
+            val label = when (bucket) {
+                144 -> "144p"
+                240 -> "240p"
+                360 -> "360p"
+                480 -> "480p"
+                720 -> "720p HD"
+                1080 -> "1080p Full HD"
+                1440 -> "2K 1440p"
+                else -> "4K 2160p"
             }
+            val fpsTag = if (best.fps >= 50.0) "60fps MP4" else "Video MP4"
+
+            val dimFilter = if (best.isPortrait) "width<=${bucket}" else "height<=${bucket}"
+            val selector = if (best.hasAudio) {
+                "${best.formatId}/best[ext=mp4][$dimFilter]/best[$dimFilter]/best"
+            } else {
+                "${best.formatId}+bestaudio[ext=m4a]/${best.formatId}+bestaudio/bestvideo[$dimFilter]+bestaudio/best"
+            }
+
+            val estBytes = if (best.estimatedBytes > 0L) {
+                best.estimatedBytes
+            } else if (durationSeconds > 0L) {
+                val kbps = when (bucket) {
+                    2160 -> 14000L
+                    1440 -> 8000L
+                    1080 -> 3800L
+                    720 -> 2000L
+                    480 -> 950L
+                    360 -> 550L
+                    240 -> 320L
+                    else -> 180L
+                }
+                (durationSeconds * kbps * 1000L) / 8L
+            } else null
+
+            MediaFormatOption(
+                id = "vid_$bucket",
+                label = label,
+                subtitle = fpsTag,
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = selector,
+                estimatedSizeBytes = estBytes,
+                isPrimary = true
+            )
         }
     }
 }

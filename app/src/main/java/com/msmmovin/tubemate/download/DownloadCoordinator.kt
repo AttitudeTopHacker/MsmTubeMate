@@ -213,7 +213,7 @@ class DownloadCoordinator(
                 updateTask(taskId) {
                     it.copy(
                         status = DownloadStatus.FAILED,
-                        statusDetail = t.message?.take(120) ?: "Download failed"
+                        statusDetail = ytDlpEngine.extractCleanError(t)
                     )
                 }
             }
@@ -258,15 +258,30 @@ class DownloadCoordinator(
     }
 
     fun retryTask(item: DownloadItem) {
+        val selector = if (item.isAudio) {
+            if (item.extension.equals("m4a", ignoreCase = true)) {
+                "bestaudio[ext=m4a]/bestaudio/best"
+            } else {
+                "bestaudio/best"
+            }
+        } else {
+            val resCap = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
+                .find(item.formatLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (resCap != null) {
+                "bestvideo[height<=$resCap]+bestaudio[ext=m4a]/bestvideo[height<=$resCap]+bestaudio/best[height<=$resCap]/best"
+            } else {
+                "bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+            }
+        }
         val format = MediaFormatOption(
             id = "retry_${item.id}",
             label = item.formatLabel,
             subtitle = "Retry",
             category = if (item.isAudio) MediaCategory.AUDIO else MediaCategory.VIDEO,
             extension = item.extension,
-            ytDlpFormatSelector = if (item.isAudio) "bestaudio/best" else "bestvideo+bestaudio/best",
+            ytDlpFormatSelector = selector,
             audioExtractFormat = if (item.isAudio) item.extension else null,
-            audioQualityArg = if (item.isAudio) "192K" else null
+            audioQualityArg = if (item.isAudio && !item.extension.equals("m4a", ignoreCase = true)) "128K" else null
         )
         _downloads.update { list -> list.filterNot { it.id == item.id } }
         addAndStartTask(
@@ -314,8 +329,10 @@ class DownloadCoordinator(
             val uri = context.contentResolver.insert(collection, values)
                 ?: return copyToAppFallback(sourceFile, finalName)
 
+            val outStream = context.contentResolver.openOutputStream(uri)
+                ?: return copyToAppFallback(sourceFile, finalName)
             FileInputStream(sourceFile).use { input ->
-                context.contentResolver.openOutputStream(uri)?.use { output ->
+                outStream.use { output ->
                     input.copyTo(output)
                 }
             }

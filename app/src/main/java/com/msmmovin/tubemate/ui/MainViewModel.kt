@@ -1,6 +1,7 @@
 package com.msmmovin.tubemate.ui
 
 import android.app.Application
+import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,7 @@ import com.msmmovin.tubemate.data.model.PlaylistEntryItem
 import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.util.UrlAndFileUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -88,15 +90,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = value
     }
 
+    fun clearSearchInput() {
+        val previous = _searchQuery.value
+        _searchQuery.value = ""
+        _searchError.value = null
+        val prevUrl = UrlAndFileUtils.extractFirstUrl(previous)
+        if (prevUrl != null) {
+            lastIgnoredClipboardUrl = prevUrl
+            if (_clipboardUrl.value == prevUrl) {
+                _clipboardUrl.value = null
+            }
+        }
+        _clipboardUrl.value?.let {
+            lastIgnoredClipboardUrl = it
+            _clipboardUrl.value = null
+        }
+    }
+
     fun onClipboardDetected(rawText: String?) {
         if (!downloadSettings.value.autoDetectClipboard) return
         val url = UrlAndFileUtils.extractFirstUrl(rawText) ?: return
-        if (url == lastIgnoredClipboardUrl) return
+        val currentQueryUrl = UrlAndFileUtils.extractFirstUrl(_searchQuery.value)
+        if (url == lastIgnoredClipboardUrl || url == currentQueryUrl) return
         _clipboardUrl.value = url
     }
 
     fun dismissClipboardBanner() {
-        lastIgnoredClipboardUrl = _clipboardUrl.value
+        _clipboardUrl.value?.let { lastIgnoredClipboardUrl = it }
         _clipboardUrl.value = null
     }
 
@@ -182,9 +202,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addCustomSite(name: String, url: String) {
-        viewModelScope.launch {
-            storageManager.addSavedSite(name, url)
+    fun addCustomSite(name: String, url: String, iconKey: String, customIconUri: Uri?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedIconPath = customIconUri?.let { uri ->
+                UrlAndFileUtils.copyImageToAppIconsDir(app, uri).orEmpty()
+            }.orEmpty()
+            storageManager.addSavedSite(
+                name = name,
+                url = url,
+                iconKey = iconKey,
+                customIconPath = savedIconPath
+            )
         }
     }
 

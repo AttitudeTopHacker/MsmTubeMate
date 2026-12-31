@@ -38,12 +38,12 @@ class LocalStorageManager(private val context: Context) {
         private val KEY_LAST_YTDLP_UPDATE = longPreferencesKey("last_ytdlp_update_ms")
 
         val DEFAULT_SITES = listOf(
-            SavedSite("yt", "YouTube", "https://m.youtube.com", 0xFFFF3B5C, false),
-            SavedSite("ytm", "YT Music", "https://music.youtube.com", 0xFFFF006E, false),
-            SavedSite("ig", "Instagram", "https://www.instagram.com", 0xFFE1306C, false),
-            SavedSite("x", "X / Twitter", "https://x.com", 0xFF38BDF8, false),
-            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false),
-            SavedSite("tt", "TikTok", "https://www.tiktok.com", 0xFF00F5D4, false)
+            SavedSite("yt", "YouTube", "https://m.youtube.com", 0xFFFF3B5C, false, "yt"),
+            SavedSite("ytm", "YT Music", "https://music.youtube.com", 0xFFFF006E, false, "ytm"),
+            SavedSite("ig", "Instagram", "https://www.instagram.com", 0xFFE1306C, false, "ig"),
+            SavedSite("x", "X / Twitter", "https://x.com", 0xFF38BDF8, false, "x"),
+            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false, "fb"),
+            SavedSite("tt", "TikTok", "https://www.tiktok.com", 0xFF00F5D4, false, "tt")
         )
     }
 
@@ -130,7 +130,12 @@ class LocalStorageManager(private val context: Context) {
         }
     }
 
-    suspend fun addSavedSite(name: String, url: String) {
+    suspend fun addSavedSite(
+        name: String,
+        url: String,
+        iconKey: String = "preset_globe",
+        customIconPath: String = ""
+    ) {
         val normalizedUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
         context.dataStore.edit { prefs ->
             val current = (prefs[KEY_SAVED_SITES]?.let(::decodeSites) ?: DEFAULT_SITES).toMutableList()
@@ -140,7 +145,9 @@ class LocalStorageManager(private val context: Context) {
                     name = name.trim(),
                     url = normalizedUrl.trim(),
                     accentHex = 0xFF00F5D4,
-                    isCustom = true
+                    isCustom = true,
+                    iconKey = iconKey,
+                    customIconPath = customIconPath
                 )
             )
             prefs[KEY_SAVED_SITES] = encodeSites(current)
@@ -148,10 +155,15 @@ class LocalStorageManager(private val context: Context) {
     }
 
     suspend fun removeSavedSite(siteId: String) {
+        var iconToDelete: String? = null
         context.dataStore.edit { prefs ->
-            val current = (prefs[KEY_SAVED_SITES]?.let(::decodeSites) ?: DEFAULT_SITES)
-                .filterNot { it.id == siteId && it.isCustom }
+            val existing = prefs[KEY_SAVED_SITES]?.let(::decodeSites) ?: DEFAULT_SITES
+            iconToDelete = existing.firstOrNull { it.id == siteId && it.isCustom }?.customIconPath
+            val current = existing.filterNot { it.id == siteId && it.isCustom }
             prefs[KEY_SAVED_SITES] = encodeSites(current)
+        }
+        if (!iconToDelete.isNullOrBlank()) {
+            runCatching { java.io.File(iconToDelete!!).delete() }
         }
     }
 
@@ -206,10 +218,26 @@ class LocalStorageManager(private val context: Context) {
                     put("url", site.url)
                     put("accentHex", site.accentHex)
                     put("isCustom", site.isCustom)
+                    put("iconKey", site.iconKey)
+                    put("customIconPath", site.customIconPath)
                 }
             )
         }
         return arr.toString()
+    }
+
+    private fun inferSiteIconKey(id: String, url: String, isCustom: Boolean): String {
+        val lowerUrl = url.lowercase()
+        return when {
+            id == "yt" || "youtube.com" in lowerUrl && "music." !in lowerUrl -> "yt"
+            id == "ytm" || "music.youtube.com" in lowerUrl -> "ytm"
+            id == "ig" || "instagram.com" in lowerUrl -> "ig"
+            id == "x" || "x.com" in lowerUrl || "twitter.com" in lowerUrl -> "x"
+            id == "fb" || "facebook.com" in lowerUrl -> "fb"
+            id == "tt" || "tiktok.com" in lowerUrl -> "tt"
+            isCustom -> "preset_globe"
+            else -> id
+        }
     }
 
     private fun decodeSites(raw: String): List<SavedSite> {
@@ -218,13 +246,19 @@ class LocalStorageManager(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
+                    val id = obj.getString("id")
+                    val url = obj.getString("url")
+                    val isCustom = obj.optBoolean("isCustom", false)
+                    val storedKey = obj.optString("iconKey", "")
                     add(
                         SavedSite(
-                            id = obj.getString("id"),
+                            id = id,
                             name = obj.getString("name"),
-                            url = obj.getString("url"),
+                            url = url,
                             accentHex = obj.optLong("accentHex", 0xFF00F5D4),
-                            isCustom = obj.optBoolean("isCustom", false)
+                            isCustom = isCustom,
+                            iconKey = storedKey.ifBlank { inferSiteIconKey(id, url, isCustom) },
+                            customIconPath = obj.optString("customIconPath", "")
                         )
                     )
                 }

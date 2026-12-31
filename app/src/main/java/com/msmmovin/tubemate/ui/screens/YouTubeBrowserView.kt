@@ -37,7 +37,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.msmmovin.tubemate.data.model.SavedSite
+import com.msmmovin.tubemate.ui.components.PlatformLogoBadge
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import java.net.URI
@@ -131,16 +132,15 @@ private fun isDeepNonYouTubeMediaUrl(url: String): Boolean {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun InAppSiteBrowserWindow(
-    siteTitle: String,
-    initialUrl: String,
-    accentColor: Color,
+    site: SavedSite,
     activeDownloadCount: Int,
     onOpenDownloadsTab: () -> Unit,
     onExtractVideoOrPlaylist: (url: String, forcePlaylist: Boolean) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val homeUrl = remember(initialUrl) { normalizeBrowserStartUrl(initialUrl) }
+    val siteTitle = site.name
+    val homeUrl = remember(site.url) { normalizeBrowserStartUrl(site.url) }
     var currentUrl by remember(homeUrl) { mutableStateOf(homeUrl) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
@@ -252,29 +252,10 @@ fun InAppSiteBrowserWindow(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentColor.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if ("youtube" in siteTitle.lowercase()) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Text(
-                        text = siteTitle.take(2).uppercase(),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = accentColor
-                    )
-                }
-            }
+            PlatformLogoBadge(
+                site = site,
+                size = 30.dp
+            )
 
             Spacer(modifier = Modifier.width(8.dp))
 

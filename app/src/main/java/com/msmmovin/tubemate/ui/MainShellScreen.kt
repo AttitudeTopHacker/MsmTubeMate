@@ -112,6 +112,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                     0 -> ExploreScreen(
                         query = query,
                         onQueryChange = viewModel::updateSearchQuery,
+                        onClearSearch = viewModel::clearSearchInput,
                         clipboardUrl = clipboardUrl,
                         onDismissClipboard = viewModel::dismissClipboardBanner,
                         onSubmitQueryOrUrl = viewModel::submitQueryOrUrl,
@@ -167,9 +168,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
             ) {
                 activeBrowserSite?.let { site ->
                     InAppSiteBrowserWindow(
-                        siteTitle = site.name,
-                        initialUrl = site.url,
-                        accentColor = Color(site.accentHex),
+                        site = site,
                         activeDownloadCount = activeDownloadCount,
                         onOpenDownloadsTab = {
                             activeBrowserSite = null

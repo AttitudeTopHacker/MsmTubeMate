@@ -2,7 +2,10 @@ package com.msmmovin.tubemate.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,9 +39,8 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.AlertDialog
@@ -75,6 +77,9 @@ import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
+import com.msmmovin.tubemate.ui.components.PRESET_SITE_ICONS
+import com.msmmovin.tubemate.ui.components.PlatformLogoBadge
+import com.msmmovin.tubemate.ui.components.PresetGeneratedIcon
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 
@@ -82,6 +87,7 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 fun ExploreScreen(
     query: String,
     onQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
     clipboardUrl: String?,
     onDismissClipboard: () -> Unit,
     onSubmitQueryOrUrl: (String) -> Unit,
@@ -93,7 +99,7 @@ fun ExploreScreen(
     onClearHistory: () -> Unit,
     savedSites: List<SavedSite>,
     onOpenSiteBrowser: (SavedSite) -> Unit,
-    onAddCustomSite: (String, String) -> Unit,
+    onAddCustomSite: (String, String, String, Uri?) -> Unit,
     onRemoveCustomSite: (String) -> Unit,
     onOpenStatusSaver: () -> Unit
 ) {
@@ -287,7 +293,9 @@ fun ExploreScreen(
                     }
                     if (query.isNotEmpty()) {
                         IconButton(
-                            onClick = { onQueryChange("") },
+                            onClick = {
+                                onClearSearch()
+                            },
                             modifier = Modifier.size(26.dp)
                         ) {
                             Icon(
@@ -299,7 +307,7 @@ fun ExploreScreen(
                         }
                     }
 
-                    // 1-Tap Paste Button
+                    // Dedicated 1-Tap Paste Button (only pastes when user explicitly taps Paste!)
                     IconButton(
                         onClick = { handlePasteFromClipboard() },
                         modifier = Modifier.size(30.dp)
@@ -322,7 +330,11 @@ fun ExploreScreen(
                             } else if (query.isNotBlank()) {
                                 onSubmitQueryOrUrl(query)
                             } else {
-                                handlePasteFromClipboard()
+                                Toast.makeText(
+                                    context,
+                                    "Enter video name or tap Paste icon",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         cornerRadius = 12.dp,
@@ -448,7 +460,7 @@ fun ExploreScreen(
             }
         }
 
-        // Quick Platforms & Saved Sites (Tap any icon -> opens its live Window!)
+        // Quick Platforms & Saved Sites (Real Brand Logos + Custom PNG Support!)
         if (activeChip == "Discover" || activeChip == "Sites") {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -465,7 +477,7 @@ fun ExploreScreen(
                                 color = GlassPalette.TextPrimary
                             )
                             Text(
-                                text = "Tap YouTube or any site to open in new window",
+                                text = "Tap any platform icon to open in new window",
                                 fontSize = 11.sp,
                                 color = GlassPalette.TextMuted
                             )
@@ -502,12 +514,11 @@ fun ExploreScreen(
                             rowSites.forEach { site ->
                                 val siteColor = Color(site.accentHex)
                                 val isYt = site.id == "yt" || "youtube" == site.name.lowercase()
-                                val isYtm = site.id == "ytm" || "yt music" == site.name.lowercase()
                                 GlassCard(
                                     modifier = Modifier.weight(1f),
                                     cornerRadius = 14.dp,
                                     fillAlpha = 0.09f,
-                                    borderAccent = siteColor.copy(alpha = 0.55f),
+                                    borderAccent = siteColor.copy(alpha = 0.50f),
                                     onClick = { onOpenSiteBrowser(site) },
                                     contentPadding = PaddingValues(10.dp)
                                 ) {
@@ -515,34 +526,10 @@ fun ExploreScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(if (isYt) RoundedCornerShape(11.dp) else CircleShape)
-                                                .background(siteColor.copy(alpha = 0.22f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            when {
-                                                isYt -> Icon(
-                                                    imageVector = Icons.Rounded.PlayArrow,
-                                                    contentDescription = "YouTube",
-                                                    tint = siteColor,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                                isYtm -> Icon(
-                                                    imageVector = Icons.Rounded.MusicNote,
-                                                    contentDescription = "YT Music",
-                                                    tint = siteColor,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                else -> Text(
-                                                    text = site.name.take(2).uppercase(),
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = siteColor
-                                                )
-                                            }
-                                        }
+                                        PlatformLogoBadge(
+                                            site = site,
+                                            size = 42.dp
+                                        )
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -666,8 +653,8 @@ fun ExploreScreen(
     if (showAddSiteDialog) {
         AddCustomSiteDialog(
             onDismiss = { showAddSiteDialog = false },
-            onSave = { name, url ->
-                onAddCustomSite(name, url)
+            onSave = { name, url, iconKey, customImageUri ->
+                onAddCustomSite(name, url, iconKey, customImageUri)
                 showAddSiteDialog = false
             }
         )
@@ -833,10 +820,20 @@ private fun GuideStepRow(step: String, text: String) {
 @Composable
 private fun AddCustomSiteDialog(
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSave: (name: String, url: String, iconKey: String, customImageUri: Uri?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var selectedIconKey by remember { mutableStateOf(PRESET_SITE_ICONS.first().key) }
+    var customImageUri by remember { mutableStateOf<Uri?>(null) }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            customImageUri = pickedUri
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -858,12 +855,122 @@ private fun AddCustomSiteDialog(
                     label = { Text("URL (e.g. https://vimeo.com)") },
                     singleLine = true
                 )
+
+                Text(
+                    text = "Choose Icon (5 Default Presets)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = GlassPalette.TextSecondary
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PRESET_SITE_ICONS.forEach { spec ->
+                        val isSelected = customImageUri == null && selectedIconKey == spec.key
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected) GlassPalette.ElectricCyan.copy(alpha = 0.16f)
+                                    else Color.White.copy(alpha = 0.04f)
+                                )
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) GlassPalette.ElectricCyan else Color.White.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    customImageUri = null
+                                    selectedIconKey = spec.key
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            PresetGeneratedIcon(iconKey = spec.key, size = 34.dp)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = spec.label,
+                                fontSize = 10.sp,
+                                color = if (isSelected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                // Custom PNG Icon Option
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GlassPalette.ElectricCyan.copy(alpha = 0.10f))
+                        .border(
+                            1.dp,
+                            if (customImageUri != null) GlassPalette.ElectricCyan else Color.White.copy(alpha = 0.15f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { imagePickerLauncher.launch("image/*") }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val picked = customImageUri
+                    if (picked != null) {
+                        AsyncImage(
+                            model = picked,
+                            contentDescription = "Custom PNG",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Custom PNG Selected (Tap to change)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GlassPalette.ElectricCyan,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = { customImageUri = null },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "Use preset",
+                                tint = GlassPalette.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = null,
+                            tint = GlassPalette.ElectricCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Or Pick Custom PNG from Phone",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GlassPalette.TextPrimary
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (name.isNotBlank() && url.isNotBlank()) onSave(name, url)
+                    if (name.isNotBlank() && url.isNotBlank()) {
+                        onSave(name, url, selectedIconKey, customImageUri)
+                    }
                 }
             ) {
                 Text("Save", color = GlassPalette.ElectricCyan, fontWeight = FontWeight.Bold)
