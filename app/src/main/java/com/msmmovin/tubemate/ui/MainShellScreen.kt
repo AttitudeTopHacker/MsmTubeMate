@@ -1,5 +1,9 @@
 package com.msmmovin.tubemate.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,17 +24,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,6 +95,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val downloads by viewModel.downloads.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
     val extractionResult by viewModel.extractionResult.collectAsState()
+    val extractionError by viewModel.extractionError.collectAsState()
     val engineVersion by viewModel.engineVersion.collectAsState()
     val isUpdatingEngine by viewModel.isUpdatingEngine.collectAsState()
     val downloadSettings by viewModel.downloadSettings.collectAsState()
@@ -264,6 +274,64 @@ fun MainShellScreen(viewModel: MainViewModel) {
             onUpdateSettings = viewModel::updateDownloadSettings,
             onClearFailedItems = viewModel.downloadCoordinator::clearFailedAndCanceled,
             onDismiss = { showDownloadSettings = false }
+        )
+    }
+
+    extractionError?.let { errorMsg ->
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = viewModel::dismissExtractionError,
+            containerColor = GlassPalette.ModalSurface,
+            title = {
+                Text(
+                    text = "Extraction Notice",
+                    color = GlassPalette.CoralAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = errorMsg,
+                        color = GlassPalette.TextPrimary,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Tip: You can Retry or Sync yt-dlp engine from here.",
+                        color = GlassPalette.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissExtractionError()
+                        viewModel.retryLastExtraction()
+                    }
+                ) {
+                    Text("Retry", color = GlassPalette.ElectricCyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Error", errorMsg))
+                            Toast.makeText(context, "Error copied", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Copy", color = GlassPalette.TextSecondary)
+                    }
+                    TextButton(onClick = viewModel::dismissExtractionError) {
+                        Text("Close", color = GlassPalette.TextSecondary)
+                    }
+                }
+            }
         )
     }
 }

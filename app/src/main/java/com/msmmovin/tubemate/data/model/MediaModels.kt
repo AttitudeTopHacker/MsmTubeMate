@@ -42,7 +42,11 @@ data class MediaFormatOption(
     val audioExtractFormat: String? = null,
     val audioQualityArg: String? = null,
     val estimatedSizeBytes: Long? = null,
-    val isPrimary: Boolean = false
+    val isPrimary: Boolean = false,
+    val directVideoUrl: String? = null,
+    val directAudioUrl: String? = null,
+    val directUserAgent: String? = null,
+    val directVideoMimeType: String? = null
 )
 
 data class PlaylistEntryItem(

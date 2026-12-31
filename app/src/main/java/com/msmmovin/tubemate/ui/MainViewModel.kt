@@ -68,6 +68,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _extractionResult = MutableStateFlow<MediaExtractionResult?>(null)
     val extractionResult: StateFlow<MediaExtractionResult?> = _extractionResult.asStateFlow()
 
+    private val _extractionError = MutableStateFlow<String?>(null)
+    val extractionError: StateFlow<String?> = _extractionError.asStateFlow()
+
+    private var lastFailedUrl: String? = null
+    private var lastFailedPlaylistFlag: Boolean = false
+
     private val _engineVersion = MutableStateFlow("Checking...")
     val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
 
@@ -157,7 +163,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun extractUrl(url: String, forcePlaylist: Boolean = false) {
         viewModelScope.launch {
             _clipboardUrl.value = null
+            _extractionError.value = null
             lastIgnoredClipboardUrl = url
+            lastFailedUrl = url
+            lastFailedPlaylistFlag = forcePlaylist
             _isExtracting.value = true
             val res = ytDlpEngine.extractMedia(url, forcePlaylist = forcePlaylist)
             _isExtracting.value = false
@@ -166,14 +175,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _extractionResult.value = result
                 },
                 onFailure = { err ->
+                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "Extraction failed"
+                    _extractionError.value = detail
                     Toast.makeText(
                         app,
-                        "Could not extract media: ${err.message}",
+                        "Could not extract media: ${detail.take(80)}",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             )
         }
+    }
+
+    fun dismissExtractionError() {
+        _extractionError.value = null
+    }
+
+    fun retryLastExtraction() {
+        val url = lastFailedUrl ?: return
+        extractUrl(url, lastFailedPlaylistFlag)
     }
 
     fun dismissExtractionSheet() {

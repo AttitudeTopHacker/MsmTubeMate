@@ -17,6 +17,7 @@ import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
 import com.msmmovin.tubemate.data.model.PlatformType
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
+import com.msmmovin.tubemate.engine.YouTubeInnerTubeExtractor
 import com.msmmovin.tubemate.engine.YtDlpEngine
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import kotlinx.coroutines.CoroutineScope
@@ -147,49 +148,95 @@ class DownloadCoordinator(
         updateTask(taskId) {
             it.copy(
                 status = DownloadStatus.EXTRACTING,
-                statusDetail = "Starting yt-dlp engine...",
+                statusDetail = "Preparing stream...",
                 progress = 0.02f
             )
         }
 
         try {
-            if (!ytDlpEngine.ensureInitialized()) {
-                throw IllegalStateException("Failed to initialize yt-dlp runtime")
+            // Fast path for YouTube: Direct InnerTube HTTPS stream + Android MediaMuxer/FFmpeg
+            val isYouTube = PlatformType.detect(current.sourceUrl) == PlatformType.YOUTUBE
+            val directFormat = when {
+                !format.directVideoUrl.isNullOrBlank() || !format.directAudioUrl.isNullOrBlank() -> format
+                isYouTube -> YouTubeInnerTubeExtractor.resolveMatchingFormatForDownload(current.sourceUrl, format)
+                else -> null
             }
 
-            ytDlpEngine.executeDownload(
-                url = current.sourceUrl,
-                outputTemplate = outputTemplate,
-                format = format,
-                processId = taskId,
-                fastFragments = fastFragments
-            ) { progress, eta, line ->
-                val isMerging = "ffmpeg" in line.lowercase() ||
-                    "merging" in line.lowercase() ||
-                    "extractaudio" in line.lowercase()
-                updateTask(taskId) {
-                    if (it.status == DownloadStatus.CANCELED) {
-                        it
-                    } else {
-                        val nextProgress = if (progress in 0f..100f) {
-                            (progress / 100f).coerceIn(0.02f, 0.99f)
-                        } else {
-                            it.progress
+            var producedFile: File? = null
+            if (directFormat != null) {
+                producedFile = runCatching {
+                    DirectMediaDownloader.download(
+                        context = context,
+                        format = directFormat,
+                        stagingDir = stagingDir,
+                        safeTitle = safeTitle,
+                        isCanceled = {
+                            _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
                         }
-                        it.copy(
-                            status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
-                            progress = nextProgress,
-                            etaSeconds = eta,
-                            statusDetail = line.take(64)
-                        )
+                    ) { progress, detail ->
+                        val isMerging = "Merging" in detail || "Converting" in detail
+                        updateTask(taskId) {
+                            if (it.status == DownloadStatus.CANCELED) {
+                                it
+                            } else {
+                                it.copy(
+                                    status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
+                                    progress = progress.coerceIn(0.02f, 0.99f),
+                                    etaSeconds = -1L,
+                                    statusDetail = detail
+                                )
+                            }
+                        }
+                    }
+                }.getOrNull()
+            }
+
+            if (producedFile == null) {
+                if (_downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED) {
+                    stagingDir.deleteRecursively()
+                    return
+                }
+                if (!ytDlpEngine.ensureInitialized()) {
+                    throw IllegalStateException("Failed to initialize yt-dlp runtime")
+                }
+
+                ytDlpEngine.executeDownload(
+                    url = current.sourceUrl,
+                    outputTemplate = outputTemplate,
+                    format = format,
+                    processId = taskId,
+                    fastFragments = fastFragments
+                ) { progress, eta, line ->
+                    val isMerging = "ffmpeg" in line.lowercase() ||
+                        "merging" in line.lowercase() ||
+                        "extractaudio" in line.lowercase()
+                    updateTask(taskId) {
+                        if (it.status == DownloadStatus.CANCELED) {
+                            it
+                        } else {
+                            val nextProgress = if (progress in 0f..100f) {
+                                (progress / 100f).coerceIn(0.02f, 0.99f)
+                            } else {
+                                it.progress
+                            }
+                            it.copy(
+                                status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
+                                progress = nextProgress,
+                                etaSeconds = eta,
+                                statusDetail = line.take(64)
+                            )
+                        }
                     }
                 }
+
+                producedFile = stagingDir.listFiles()
+                    ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+                    ?.maxByOrNull { it.length() }
             }
 
-            val producedFile = stagingDir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-                ?.maxByOrNull { it.length() }
-                ?: throw IllegalStateException("Output file was not created")
+            if (producedFile == null || !producedFile.exists() || producedFile.length() == 0L) {
+                throw IllegalStateException("Output file was not created")
+            }
 
             val fileSize = producedFile.length()
             val publishedLocation = publishToPublicMediaStorage(producedFile, safeTitle, current.isAudio)

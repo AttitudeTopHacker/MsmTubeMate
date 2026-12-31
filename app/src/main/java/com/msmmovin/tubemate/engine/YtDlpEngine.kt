@@ -82,7 +82,7 @@ class YtDlpEngine(
     }
 
     private suspend fun updateEngineInternal(): Result<String> = updateMutex.withLock {
-        val channels = listOf(YoutubeDL.UpdateChannel.NIGHTLY, YoutubeDL.UpdateChannel.STABLE)
+        val channels = listOf(YoutubeDL.UpdateChannel.STABLE, YoutubeDL.UpdateChannel.NIGHTLY)
         var lastError: Throwable? = null
         for (channel in channels) {
             val res = runCatching {
@@ -105,14 +105,17 @@ class YtDlpEngine(
 
     private fun applyCommonOptions(
         request: YoutubeDLRequest,
+        enableRemoteEjs: Boolean,
         playerClientArgs: String? = null
     ) {
         request.addOption("--no-warnings")
         request.addOption("--no-check-certificates")
-        val qjsFile = File(context.applicationInfo.nativeLibraryDir, "libqjs.so")
-        if (qjsFile.exists()) {
-            request.addOption("--js-runtimes", "quickjs:${qjsFile.absolutePath}")
-            request.addOption("--remote-components", "ejs:github")
+        if (enableRemoteEjs) {
+            val qjsFile = File(context.applicationInfo.nativeLibraryDir, "libqjs.so")
+            if (qjsFile.exists()) {
+                request.addOption("--js-runtimes", "quickjs:${qjsFile.absolutePath}")
+                request.addOption("--remote-components", "ejs:github")
+            }
         }
         if (!playerClientArgs.isNullOrBlank()) {
             request.addOption("--extractor-args", playerClientArgs)
@@ -121,6 +124,12 @@ class YtDlpEngine(
 
     suspend fun searchYouTube(query: String, limit: Int = 15): Result<List<SearchResultItem>> =
         withContext(Dispatchers.IO) {
+            // Primary: Fast pure Kotlin YouTube Web search (<0.5s)
+            val directResults = YouTubeInnerTubeExtractor.searchVideos(query, limit)
+            if (!directResults.isNullOrEmpty()) {
+                return@withContext Result.success(directResults)
+            }
+
             if (!ensureInitialized()) {
                 return@withContext Result.failure(IllegalStateException(_initError.value ?: "Engine unavailable"))
             }
@@ -129,7 +138,7 @@ class YtDlpEngine(
                     addOption("--dump-single-json")
                     addOption("--flat-playlist")
                     addOption("--ignore-errors")
-                    applyCommonOptions(this)
+                    applyCommonOptions(this, enableRemoteEjs = false)
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 val jsonText = extractJsonPayload(response.out)
@@ -192,20 +201,36 @@ class YtDlpEngine(
             UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
         } else null
 
+        // Primary for YouTube: Pure Kotlin InnerTube & Web JSON (<0.5s, immune to Python/JS issues)
+        if (platform == PlatformType.YOUTUBE) {
+            if (isPlaylistTarget && playlistId != null) {
+                val directPlaylist = YouTubeInnerTubeExtractor.extractPlaylist(playlistId)
+                if (directPlaylist != null) {
+                    return@withContext Result.success(directPlaylist)
+                }
+            } else if (!isPlaylistTarget && videoId != null) {
+                val directVideo = YouTubeInnerTubeExtractor.extractVideo(videoId, associatedPlaylistUrl)
+                if (directVideo != null) {
+                    return@withContext Result.success(directVideo)
+                }
+            }
+        }
+
         if (!ensureInitialized()) {
             return@withContext Result.failure(IllegalStateException(_initError.value ?: "Engine unavailable"))
         }
 
-        // Attempt 1: Full extraction with QuickJS + EJS
+        // Fallback via yt-dlp: Attempt 1 (native 0.18.1 defaults, no extra remote-components)
         var result = runYtDlpExtract(
             targetUrl = targetUrl,
             isPlaylistTarget = isPlaylistTarget,
             associatedPlaylistUrl = associatedPlaylistUrl,
             fallbackVideoId = videoId,
+            enableRemoteEjs = false,
             playerClientArgs = null
         )
 
-        // Attempt 2: Update yt-dlp engine once and retry
+        // Attempt 2: Update yt-dlp binary and retry cleanly
         if (result.isFailure && !sessionAutoUpdated) {
             val updateRes = updateEngineInternal()
             if (updateRes.isSuccess) {
@@ -214,18 +239,20 @@ class YtDlpEngine(
                     isPlaylistTarget = isPlaylistTarget,
                     associatedPlaylistUrl = associatedPlaylistUrl,
                     fallbackVideoId = videoId,
+                    enableRemoteEjs = false,
                     playerClientArgs = null
                 )
             }
         }
 
-        // Attempt 3: Fallback YouTube client (android/tv) if default web/EJS still fails
+        // Attempt 3: Explicit QuickJS + EJS + fallback YouTube client
         if (result.isFailure && platform == PlatformType.YOUTUBE) {
             val fallbackRes = runYtDlpExtract(
                 targetUrl = targetUrl,
                 isPlaylistTarget = isPlaylistTarget,
                 associatedPlaylistUrl = associatedPlaylistUrl,
                 fallbackVideoId = videoId,
+                enableRemoteEjs = true,
                 playerClientArgs = FALLBACK_PLAYER_ARGS
             )
             if (fallbackRes.isSuccess) {
@@ -246,11 +273,12 @@ class YtDlpEngine(
         isPlaylistTarget: Boolean,
         associatedPlaylistUrl: String?,
         fallbackVideoId: String?,
+        enableRemoteEjs: Boolean,
         playerClientArgs: String?
     ): Result<MediaExtractionResult> = runCatching {
         val request = YoutubeDLRequest(targetUrl).apply {
             addOption("--dump-single-json")
-            applyCommonOptions(this, playerClientArgs)
+            applyCommonOptions(this, enableRemoteEjs = enableRemoteEjs, playerClientArgs = playerClientArgs)
             if (isPlaylistTarget) {
                 addOption("--flat-playlist")
                 addOption("--playlist-items", "1-50")
@@ -338,6 +366,7 @@ class YtDlpEngine(
         fun buildRequest(
             selector: String,
             useFragments: Boolean,
+            enableRemoteEjs: Boolean,
             playerClientArgs: String?
         ): YoutubeDLRequest = YoutubeDLRequest(url).apply {
             addOption("-o", outputTemplate)
@@ -346,7 +375,7 @@ class YtDlpEngine(
             addOption("--no-part")
             addOption("--force-overwrites")
             addOption("--newline")
-            applyCommonOptions(this, playerClientArgs)
+            applyCommonOptions(this, enableRemoteEjs = enableRemoteEjs, playerClientArgs = playerClientArgs)
 
             if (useFragments) {
                 addOption("-N", "4")
@@ -366,10 +395,9 @@ class YtDlpEngine(
             }
         }
 
-        // Attempt 1: Exact requested selector + user settings
         try {
             YoutubeDL.getInstance().execute(
-                buildRequest(format.ytDlpFormatSelector, fastFragments, null),
+                buildRequest(format.ytDlpFormatSelector, fastFragments, enableRemoteEjs = false, null),
                 processId,
                 onProgress
             )
@@ -377,16 +405,14 @@ class YtDlpEngine(
         } catch (firstErr: Throwable) {
             Log.w(TAG, "Download attempt 1 failed: ${firstErr.message}")
 
-            // Attempt 2: Update yt-dlp if needed and retry cleanly without -N 4
             if (!sessionAutoUpdated) {
                 val updated = runCatching {
-                    val channel = YoutubeDL.UpdateChannel.NIGHTLY
-                    YoutubeDL.getInstance().updateYoutubeDL(context, channel)
+                    YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
                     sessionAutoUpdated = true
                     true
                 }.getOrElse {
                     runCatching {
-                        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+                        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.NIGHTLY)
                         sessionAutoUpdated = true
                         true
                     }.getOrDefault(false)
@@ -394,7 +420,7 @@ class YtDlpEngine(
                 if (updated) {
                     runCatching {
                         YoutubeDL.getInstance().execute(
-                            buildRequest(format.ytDlpFormatSelector, false, null),
+                            buildRequest(format.ytDlpFormatSelector, false, enableRemoteEjs = false, null),
                             processId,
                             onProgress
                         )
@@ -403,11 +429,9 @@ class YtDlpEngine(
                 }
             }
 
-            // Attempt 3: Disable concurrent fragment splitting & try resilient fallback player_client + selector
             val fallbackSelector = if (format.category == MediaCategory.AUDIO) {
                 "bestaudio[ext=m4a]/bestaudio/best"
             } else {
-                // Keep resolution ceiling if present in label, otherwise safe combined/merged MP4
                 val resCap = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
                     .find(format.label)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 if (resCap != null) {
@@ -420,7 +444,7 @@ class YtDlpEngine(
             val clientArgs = if (PlatformType.detect(url) == PlatformType.YOUTUBE) FALLBACK_PLAYER_ARGS else null
             try {
                 YoutubeDL.getInstance().execute(
-                    buildRequest(fallbackSelector, false, clientArgs),
+                    buildRequest(fallbackSelector, false, enableRemoteEjs = true, clientArgs),
                     processId,
                     onProgress
                 )
@@ -437,17 +461,16 @@ class YtDlpEngine(
     }
 
     fun extractCleanError(throwable: Throwable): String {
-        val msg = throwable.message.orEmpty()
-        val errorLine = msg.lineSequence()
-            .lastOrNull { "ERROR:" in it }
-            ?.substringAfter("ERROR:")
-            ?.trim()
-        val nonWarningLine = msg.lineSequence()
+        val raw = throwable.message?.trim().orEmpty()
+        if (raw.isBlank()) return throwable.javaClass.simpleName
+        val lines = raw.lineSequence()
             .map { it.trim() }
-            .lastOrNull { it.isNotBlank() && !it.startsWith("WARNING:", ignoreCase = true) }
-        return (errorLine?.takeIf { it.isNotBlank() }
-            ?: nonWarningLine?.takeIf { it.isNotBlank() }
-            ?: "Extraction or download error").take(140)
+            .filter { it.isNotBlank() && !it.startsWith("WARNING:", ignoreCase = true) }
+            .toList()
+        val errorLine = lines.lastOrNull { "ERROR:" in it }?.substringAfter("ERROR:")?.trim()
+        if (!errorLine.isNullOrBlank()) return errorLine.take(260)
+        val joined = lines.takeLast(3).joinToString(" | ")
+        return joined.ifBlank { raw }.take(260)
     }
 
     private fun extractJsonPayload(rawOut: String): String {
@@ -554,7 +577,7 @@ class YtDlpEngine(
             ),
             MediaFormatOption(
                 id = "pl_480",
-                label = "480p SD",
+                label = "480p",
                 subtitle = "Playlist Video MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
@@ -593,10 +616,6 @@ class YtDlpEngine(
         val estimatedBytes: Long
     )
 
-    /**
-     * Emits ONLY the real video qualities actually present in the extracted video's stream list
-     * (covering whatever exists between 144p and 4K, without fabricating nonexistent resolutions).
-     */
     private fun buildRealVideoFormatsFromJson(
         formatsArr: JSONArray?,
         rootObj: JSONObject,
@@ -670,7 +689,6 @@ class YtDlpEngine(
         }
 
         if (candidatesByBucket.isEmpty()) {
-            // Single direct stream URL (e.g. X/Instagram without separate formats array)
             val width = rootObj.optInt("width", 0)
             val height = rootObj.optInt("height", 0)
             val singleRes = when {
@@ -718,7 +736,7 @@ class YtDlpEngine(
             }
             val fpsTag = if (best.fps >= 50.0) "60fps MP4" else "Video MP4"
 
-            val dimFilter = if (best.isPortrait) "width<=${bucket}" else "height<=${bucket}"
+            val dimFilter = if (best.isPortrait) "width<=$bucket" else "height<=$bucket"
             val selector = if (best.hasAudio) {
                 "${best.formatId}/best[ext=mp4][$dimFilter]/best[$dimFilter]/best"
             } else {
