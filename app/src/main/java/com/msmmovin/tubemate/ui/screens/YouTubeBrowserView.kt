@@ -9,7 +9,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -380,7 +379,7 @@ fun InAppSiteBrowserWindow(
             )
 
             // Floating Download Action Pill when user opens ANY Video / Short / Playlist / Post
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = showDownloadFab,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut(),
