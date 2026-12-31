@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Whatshot
@@ -340,7 +340,7 @@ fun ExploreScreen(
         }
 
         // Instant Download Pill when User Pasted a URL into Input
-        if (queryContainsUrl != null) {
+        queryContainsUrl?.let { pastedLink ->
             item {
                 Row(
                     modifier = Modifier
@@ -348,7 +348,7 @@ fun ExploreScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(GlassPalette.ElectricCyan.copy(alpha = 0.16f))
                         .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                        .clickable { onExtractUrl(queryContainsUrl, false) }
+                        .clickable { onExtractUrl(pastedLink, false) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -559,7 +559,7 @@ fun ExploreScreen(
                                             if (isYt) {
                                                 Spacer(modifier = Modifier.width(3.dp))
                                                 Icon(
-                                                    imageVector = Icons.Rounded.OpenInNew,
+                                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                                     contentDescription = null,
                                                     tint = siteColor,
                                                     modifier = Modifier.size(11.dp)

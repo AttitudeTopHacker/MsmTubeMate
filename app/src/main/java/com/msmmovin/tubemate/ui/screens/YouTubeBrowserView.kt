@@ -392,7 +392,7 @@ fun InAppSiteBrowserWindow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isVideoPage && !playlistId.isNullOrBlank()) {
+                    playlistId?.takeIf { isVideoPage && it.isNotBlank() }?.let { listId ->
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -400,7 +400,7 @@ fun InAppSiteBrowserWindow(
                                 .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.7f), CircleShape)
                                 .clickable {
                                     onExtractVideoOrPlaylist(
-                                        UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId),
+                                        UrlAndFileUtils.buildYouTubePlaylistUrl(listId),
                                         true
                                     )
                                 }
