@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.msmmovin.tubemate.data.model.DownloadStatus
 import com.msmmovin.tubemate.ui.components.AmbientGlassBackground
 import com.msmmovin.tubemate.ui.components.GlassCard
+import com.msmmovin.tubemate.ui.screens.DownloadSettingsDialog
 import com.msmmovin.tubemate.ui.screens.DownloadsScreen
 import com.msmmovin.tubemate.ui.screens.ExploreScreen
 import com.msmmovin.tubemate.ui.screens.FormatSelectionBottomSheet
@@ -65,6 +66,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showStatusSaver by remember { mutableStateOf(false) }
+    var showDownloadSettings by remember { mutableStateOf(false) }
 
     val query by viewModel.searchQuery.collectAsState()
     val clipboardUrl by viewModel.clipboardUrl.collectAsState()
@@ -72,13 +74,12 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val isSearching by viewModel.isSearching.collectAsState()
     val searchError by viewModel.searchError.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
-    val savedSites by viewModel.savedSites.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
     val extractionResult by viewModel.extractionResult.collectAsState()
     val engineVersion by viewModel.engineVersion.collectAsState()
     val isUpdatingEngine by viewModel.isUpdatingEngine.collectAsState()
-    val defaultQuality by viewModel.defaultQuality.collectAsState()
+    val downloadSettings by viewModel.downloadSettings.collectAsState()
     val waTreeUri by viewModel.waTreeUri.collectAsState()
     val wabTreeUri by viewModel.wabTreeUri.collectAsState()
 
@@ -110,9 +111,6 @@ fun MainShellScreen(viewModel: MainViewModel) {
                     searchError = searchError,
                     searchHistory = searchHistory,
                     onClearHistory = viewModel::clearSearchHistory,
-                    savedSites = savedSites,
-                    onAddCustomSite = viewModel::addCustomSite,
-                    onRemoveCustomSite = viewModel::removeCustomSite,
                     onOpenStatusSaver = { showStatusSaver = true }
                 )
 
@@ -120,14 +118,16 @@ fun MainShellScreen(viewModel: MainViewModel) {
                     downloads = downloads,
                     onCancel = viewModel.downloadCoordinator::cancelTask,
                     onRetry = viewModel.downloadCoordinator::retryTask,
-                    onDelete = viewModel.downloadCoordinator::deleteTaskRecord
+                    onDelete = viewModel.downloadCoordinator::deleteTaskRecord,
+                    onClearFailed = viewModel.downloadCoordinator::clearFailedAndCanceled,
+                    onOpenDownloadSettings = { showDownloadSettings = true }
                 )
 
                 2 -> ToolsScreen(
                     engineVersion = engineVersion,
                     isUpdatingEngine = isUpdatingEngine,
-                    defaultQuality = defaultQuality,
-                    onSelectDefaultQuality = viewModel::setDefaultQuality,
+                    downloadSettings = downloadSettings,
+                    onOpenDownloadSettings = { showDownloadSettings = true },
                     onOpenStatusSaver = { showStatusSaver = true },
                     onUpdateEngine = viewModel::updateYtDlpEngine
                 )
@@ -165,14 +165,14 @@ fun MainShellScreen(viewModel: MainViewModel) {
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Parsing Formats & Qualities...",
+                                text = "Fetching Video & Audio Formats...",
                                 color = GlassPalette.TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "YouTube 4K / Playlist / Insta / X",
+                                text = "4K / 1080p MP4 • MP3 / M4A • Playlists",
                                 color = GlassPalette.TextSecondary,
                                 fontSize = 12.sp
                             )
@@ -200,6 +200,9 @@ fun MainShellScreen(viewModel: MainViewModel) {
                     viewModel.startSingleDownload(result, format)
                     selectedTab = 1
                 },
+                onSwitchToPlaylist = { playlistUrl ->
+                    viewModel.extractUrl(playlistUrl, forcePlaylist = true)
+                },
                 onDismiss = viewModel::dismissExtractionSheet
             )
         }
@@ -211,6 +214,16 @@ fun MainShellScreen(viewModel: MainViewModel) {
             waTreeUri = waTreeUri,
             wabTreeUri = wabTreeUri,
             onDismiss = { showStatusSaver = false }
+        )
+    }
+
+    if (showDownloadSettings) {
+        DownloadSettingsDialog(
+            settings = downloadSettings,
+            downloads = downloads,
+            onUpdateSettings = viewModel::updateDownloadSettings,
+            onClearFailedItems = viewModel.downloadCoordinator::clearFailedAndCanceled,
+            onDismiss = { showDownloadSettings = false }
         )
     }
 }
@@ -251,8 +264,8 @@ private fun FloatingGlassNavDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         DockNavItem(
-            icon = Icons.Rounded.Explore,
-            label = "Explore",
+            icon = Icons.Rounded.PlayCircle,
+            label = "YouTube",
             selected = selectedTab == 0,
             badgeCount = 0,
             onClick = { onSelectTab(0) },
@@ -268,7 +281,7 @@ private fun FloatingGlassNavDock(
         )
         DockNavItem(
             icon = Icons.Rounded.Build,
-            label = "Tools",
+            label = "Settings",
             selected = selectedTab == 2,
             badgeCount = 0,
             onClick = { onSelectTab(2) },

@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Transparent Floating Bottom-Sheet Activity launched from Android System Share Sheet (ACTION_SEND).
- * Lets user inspect video/audio formats & start background download directly over the source app.
+ * Lets user inspect Video (MP4) & Audio (MP3/M4A) formats and download right over the source app.
  */
 class ShareReceiverActivity : ComponentActivity() {
 
@@ -84,7 +84,10 @@ class ShareReceiverActivity : ComponentActivity() {
                     error = errorState,
                     extraction = extractionState,
                     onRetry = {
-                        sharedUrlState?.let { extractSharedUrl(it) }
+                        sharedUrlState?.let { extractSharedUrl(it, forcePlaylist = false) }
+                    },
+                    onSwitchToPlaylist = { playlistUrl ->
+                        extractSharedUrl(playlistUrl, forcePlaylist = true)
                     },
                     onDismiss = { finish() }
                 )
@@ -104,31 +107,33 @@ class ShareReceiverActivity : ComponentActivity() {
             return
         }
 
-        val rawText = when (intent.action) {
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_VIEW -> intent.dataString
-            else -> null
-        }
+        val candidateTexts = listOfNotNull(
+            intent.getStringExtra(Intent.EXTRA_TEXT),
+            intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
+            intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString(),
+            intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            intent.dataString
+        )
 
-        val url = UrlAndFileUtils.extractFirstUrl(rawText)
+        val url = candidateTexts.firstNotNullOfOrNull { UrlAndFileUtils.extractFirstUrl(it) }
         if (url == null) {
-            Toast.makeText(this, "No valid media URL found to share", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No valid YouTube or media link found", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
 
         sharedUrlState = url
-        extractSharedUrl(url)
+        extractSharedUrl(url, forcePlaylist = false)
     }
 
-    private fun extractSharedUrl(url: String) {
+    private fun extractSharedUrl(url: String, forcePlaylist: Boolean) {
         val app = application as MsmTubeMateApp
         isLoadingState = true
         errorState = null
         extractionState = null
 
         lifecycleScope.launch {
-            val result = app.ytDlpEngine.extractMedia(url)
+            val result = app.ytDlpEngine.extractMedia(url, forcePlaylist = forcePlaylist)
             isLoadingState = false
             result.fold(
                 onSuccess = { extractionState = it },
@@ -144,6 +149,7 @@ class ShareReceiverActivity : ComponentActivity() {
         error: String?,
         extraction: MediaExtractionResult?,
         onRetry: () -> Unit,
+        onSwitchToPlaylist: (String) -> Unit,
         onDismiss: () -> Unit
     ) {
         val app = application as MsmTubeMateApp
@@ -222,7 +228,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Analyzing Video / Audio Formats...",
+                                text = "Loading Video (MP4) & Audio (MP3) Formats...",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = GlassPalette.TextPrimary
@@ -327,6 +333,7 @@ class ShareReceiverActivity : ComponentActivity() {
                                     ).show()
                                     finish()
                                 },
+                                onSwitchToPlaylist = onSwitchToPlaylist,
                                 onDismiss = onDismiss
                             )
                         }

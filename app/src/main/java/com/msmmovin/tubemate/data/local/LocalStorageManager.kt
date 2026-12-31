@@ -3,10 +3,14 @@ package com.msmmovin.tubemate.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.msmmovin.tubemate.data.model.DownloadItem
+import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.DownloadStatus
 import com.msmmovin.tubemate.data.model.SavedSite
 import kotlinx.coroutines.flow.Flow
@@ -23,16 +27,22 @@ class LocalStorageManager(private val context: Context) {
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history_json")
         private val KEY_SAVED_SITES = stringPreferencesKey("saved_sites_json")
         private val KEY_DOWNLOAD_HISTORY = stringPreferencesKey("download_history_json")
-        private val KEY_DEFAULT_QUALITY = stringPreferencesKey("default_quality")
+        private val KEY_DEFAULT_VIDEO_QUALITY = stringPreferencesKey("default_video_quality")
+        private val KEY_DEFAULT_AUDIO_FORMAT = stringPreferencesKey("default_audio_format")
+        private val KEY_MAX_CONCURRENT = intPreferencesKey("max_concurrent_downloads")
+        private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
+        private val KEY_FAST_FRAGMENT = booleanPreferencesKey("fast_fragment_download")
+        private val KEY_AUTO_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
         private val KEY_WA_TREE_URI = stringPreferencesKey("wa_tree_uri")
         private val KEY_WAB_TREE_URI = stringPreferencesKey("wab_tree_uri")
+        private val KEY_LAST_YTDLP_UPDATE = longPreferencesKey("last_ytdlp_update_ms")
 
         val DEFAULT_SITES = listOf(
             SavedSite("yt", "YouTube", "https://m.youtube.com", 0xFFFF3B5C, false),
+            SavedSite("ytm", "YT Music", "https://music.youtube.com", 0xFFFF006E, false),
             SavedSite("ig", "Instagram", "https://www.instagram.com", 0xFFE1306C, false),
             SavedSite("x", "X / Twitter", "https://x.com", 0xFF38BDF8, false),
-            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false),
-            SavedSite("tt", "TikTok", "https://www.tiktok.com", 0xFF00F5D4, false)
+            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false)
         )
     }
 
@@ -49,8 +59,15 @@ class LocalStorageManager(private val context: Context) {
         decodeDownloads(prefs[KEY_DOWNLOAD_HISTORY])
     }
 
-    val defaultQualityFlow: Flow<String> = context.dataStore.data.map { prefs ->
-        prefs[KEY_DEFAULT_QUALITY] ?: "720p"
+    val downloadSettingsFlow: Flow<DownloadSettings> = context.dataStore.data.map { prefs ->
+        DownloadSettings(
+            defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY] ?: "ASK",
+            defaultAudioFormat = prefs[KEY_DEFAULT_AUDIO_FORMAT] ?: "ASK",
+            maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 3),
+            wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
+            fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
+            autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true
+        )
     }
 
     val whatsappTreeUriFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -61,6 +78,40 @@ class LocalStorageManager(private val context: Context) {
         prefs[KEY_WAB_TREE_URI]
     }
 
+    suspend fun getSettingsSnapshot(): DownloadSettings = downloadSettingsFlow.first()
+
+    suspend fun updateDownloadSettings(transform: (DownloadSettings) -> DownloadSettings) {
+        context.dataStore.edit { prefs ->
+            val current = DownloadSettings(
+                defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY] ?: "ASK",
+                defaultAudioFormat = prefs[KEY_DEFAULT_AUDIO_FORMAT] ?: "ASK",
+                maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 3),
+                wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
+                fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
+                autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true
+            )
+            val updated = transform(current)
+            prefs[KEY_DEFAULT_VIDEO_QUALITY] = updated.defaultVideoQuality
+            prefs[KEY_DEFAULT_AUDIO_FORMAT] = updated.defaultAudioFormat
+            prefs[KEY_MAX_CONCURRENT] = updated.maxConcurrentDownloads.coerceIn(1, 3)
+            prefs[KEY_WIFI_ONLY] = updated.wifiOnly
+            prefs[KEY_FAST_FRAGMENT] = updated.fastFragmentDownload
+            prefs[KEY_AUTO_CLIPBOARD] = updated.autoDetectClipboard
+        }
+    }
+
+    suspend fun shouldAutoUpdateEngine(): Boolean {
+        val last = context.dataStore.data.first()[KEY_LAST_YTDLP_UPDATE] ?: 0L
+        val twelveHoursMs = 12L * 60L * 60L * 1000L
+        return (System.currentTimeMillis() - last) > twelveHoursMs
+    }
+
+    suspend fun markEngineUpdatedNow() {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LAST_YTDLP_UPDATE] = System.currentTimeMillis()
+        }
+    }
+
     suspend fun addSearchQuery(query: String) {
         val cleaned = query.trim()
         if (cleaned.isEmpty()) return
@@ -68,8 +119,7 @@ class LocalStorageManager(private val context: Context) {
             val current = decodeStringList(prefs[KEY_SEARCH_HISTORY]).toMutableList()
             current.removeAll { it.equals(cleaned, ignoreCase = true) }
             current.add(0, cleaned)
-            val trimmed = current.take(15)
-            prefs[KEY_SEARCH_HISTORY] = JSONArray(trimmed).toString()
+            prefs[KEY_SEARCH_HISTORY] = JSONArray(current.take(15)).toString()
         }
     }
 
@@ -104,12 +154,6 @@ class LocalStorageManager(private val context: Context) {
         }
     }
 
-    suspend fun setDefaultQuality(quality: String) {
-        context.dataStore.edit { prefs ->
-            prefs[KEY_DEFAULT_QUALITY] = quality
-        }
-    }
-
     suspend fun setWhatsAppTreeUri(uri: String, isBusiness: Boolean) {
         context.dataStore.edit { prefs ->
             if (isBusiness) {
@@ -131,7 +175,7 @@ class LocalStorageManager(private val context: Context) {
                     it.status == DownloadStatus.FAILED ||
                     it.status == DownloadStatus.CANCELED
             }
-            .take(150)
+            .take(200)
         context.dataStore.edit { prefs ->
             prefs[KEY_DOWNLOAD_HISTORY] = encodeDownloads(completedOrTerminal)
         }

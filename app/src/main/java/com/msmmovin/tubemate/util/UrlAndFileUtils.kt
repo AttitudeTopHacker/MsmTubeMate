@@ -3,6 +3,9 @@ package com.msmmovin.tubemate.util
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Environment
 import androidx.core.content.FileProvider
 import com.msmmovin.tubemate.config.AppConstants
@@ -12,6 +15,11 @@ import java.util.Locale
 object UrlAndFileUtils {
 
     private val URL_REGEX = Regex("""https?://[^\s<>"'\])+]+""", RegexOption.IGNORE_CASE)
+    private val YT_SHORT_OR_WATCH_REGEX = Regex(
+        """(?:youtu\.be/|youtube\.com/(?:watch\?.*v=|shorts/|live/|embed/)|music\.youtube\.com/watch\?.*v=)([A-Za-z0-9_-]{11})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val YT_LIST_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     fun extractFirstUrl(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
@@ -20,8 +28,39 @@ object UrlAndFileUtils {
     }
 
     fun isHttpUrl(input: String): Boolean {
-        val trimmed = input.trim().lowercase()
-        return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        return extractFirstUrl(input) != null
+    }
+
+    fun extractYouTubeVideoId(url: String): String? {
+        return YT_SHORT_OR_WATCH_REGEX.find(url)?.groupValues?.getOrNull(1)
+    }
+
+    fun extractYouTubePlaylistId(url: String): String? {
+        return YT_LIST_REGEX.find(url)?.groupValues?.getOrNull(1)
+    }
+
+    fun isPureYouTubePlaylistUrl(url: String): Boolean {
+        val listId = extractYouTubePlaylistId(url) ?: return false
+        val hasVideoId = extractYouTubeVideoId(url) != null
+        return "/playlist" in url.lowercase() || (!hasVideoId && listId.isNotBlank())
+    }
+
+    fun isDownloadableYouTubePage(url: String): Boolean {
+        return extractYouTubeVideoId(url) != null || isPureYouTubePlaylistUrl(url)
+    }
+
+    fun buildYouTubeWatchUrl(videoId: String): String =
+        "https://www.youtube.com/watch?v=$videoId"
+
+    fun buildYouTubePlaylistUrl(playlistId: String): String =
+        "https://www.youtube.com/playlist?list=$playlistId"
+
+    fun isWifiConnected(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     fun sanitizeFileName(name: String, maxLength: Int = 80): String {

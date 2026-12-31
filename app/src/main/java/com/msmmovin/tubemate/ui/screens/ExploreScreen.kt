@@ -1,5 +1,8 @@
 package com.msmmovin.tubemate.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,23 +29,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Whatshot
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -64,13 +64,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.msmmovin.tubemate.config.AppConstants
-import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
+import java.net.URLEncoder
 
 @Composable
 fun ExploreScreen(
@@ -79,30 +79,48 @@ fun ExploreScreen(
     clipboardUrl: String?,
     onDismissClipboard: () -> Unit,
     onSubmitQueryOrUrl: (String) -> Unit,
-    onExtractUrl: (String) -> Unit,
+    onExtractUrl: (String, Boolean) -> Unit,
     searchResults: List<SearchResultItem>,
     isSearching: Boolean,
     searchError: String?,
     searchHistory: List<String>,
     onClearHistory: () -> Unit,
-    savedSites: List<SavedSite>,
-    onAddCustomSite: (String, String) -> Unit,
-    onRemoveCustomSite: (String) -> Unit,
     onOpenStatusSaver: () -> Unit
 ) {
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var activeChip by remember { mutableStateOf("Discover") }
-    var showAddSiteDialog by remember { mutableStateOf(false) }
 
-    val chips = listOf("Discover", "Trending", "Music Mixes", "Sites")
+    // Default to Interactive YouTube Live Interface so user can browse & download videos/playlists directly!
+    var useYouTubeBrowser by remember { mutableStateOf(true) }
+    var pendingWebViewUrl by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val queryContainsUrl = remember(query) { UrlAndFileUtils.extractFirstUrl(query) }
+
+    fun handlePasteFromClipboard() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+        val url = UrlAndFileUtils.extractFirstUrl(clipText)
+        if (url != null) {
+            onQueryChange(url)
+            onExtractUrl(url, false)
+        } else if (!clipText.isNullOrBlank()) {
+            onQueryChange(clipText)
+            Toast.makeText(context, "Pasted text — tap Search to search YouTube", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize()
     ) {
-        // App Brand Header + ORG: msm.movin 2022
-        item {
+        // Compact Top Brand + Search / Paste URL Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,78 +129,218 @@ fun ExploreScreen(
                 Column {
                     Text(
                         text = AppConstants.APP_NAME,
-                        fontSize = 24.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = GlassPalette.TextPrimary,
-                        letterSpacing = (-0.5).sp
+                        letterSpacing = (-0.4).sp
                     )
                     Text(
                         text = AppConstants.ORG_COPYRIGHT,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = GlassPalette.ElectricCyan
                     )
                 }
 
-                GlassCard(
-                    onClick = onOpenStatusSaver,
-                    cornerRadius = 14.dp,
-                    borderAccent = GlassPalette.EmeraldSuccess,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(GlassPalette.EmeraldSuccess)
+                    GlassChip(
+                        label = "YouTube Live",
+                        selected = useYouTubeBrowser,
+                        onClick = { useYouTubeBrowser = true }
+                    )
+                    GlassChip(
+                        label = "Quick Search",
+                        selected = !useYouTubeBrowser,
+                        onClick = { useYouTubeBrowser = false }
+                    )
+                }
+            }
+
+            // Paste Link & Search Box
+            GlassCard(
+                cornerRadius = 16.dp,
+                fillAlpha = 0.11f,
+                borderAccent = GlassPalette.ElectricCyan.copy(alpha = 0.55f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (queryContainsUrl != null) Icons.Rounded.Link else Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = GlassPalette.ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Paste YouTube link or search video...",
+                                fontSize = 12.sp,
+                                color = GlassPalette.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { next ->
+                                onQueryChange(next)
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = GlassPalette.TextPrimary,
+                                fontSize = 13.sp
+                            ),
+                            cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboard?.hide()
+                                    val detected = UrlAndFileUtils.extractFirstUrl(query)
+                                    if (detected != null) {
+                                        onExtractUrl(detected, false)
+                                    } else if (query.isNotBlank()) {
+                                        if (useYouTubeBrowser) {
+                                            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                                            pendingWebViewUrl = "https://m.youtube.com/results?search_query=$encoded"
+                                        } else {
+                                            onSubmitQueryOrUrl(query)
+                                        }
+                                    }
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "Clear",
+                                tint = GlassPalette.TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    // 1-Tap Clipboard Paste Button
+                    IconButton(
+                        onClick = { handlePasteFromClipboard() },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = "Paste Link",
+                            tint = GlassPalette.ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    GlassAccentButton(
+                        onClick = {
+                            keyboard?.hide()
+                            val detected = UrlAndFileUtils.extractFirstUrl(query)
+                            if (detected != null) {
+                                onExtractUrl(detected, false)
+                            } else if (query.isNotBlank()) {
+                                if (useYouTubeBrowser) {
+                                    val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                                    pendingWebViewUrl = "https://m.youtube.com/results?search_query=$encoded"
+                                } else {
+                                    onSubmitQueryOrUrl(query)
+                                }
+                            } else {
+                                handlePasteFromClipboard()
+                            }
+                        },
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
                         Text(
-                            text = "WA Status",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassPalette.TextPrimary
+                            text = if (queryContainsUrl != null) "Formats" else "Go",
+                            color = GlassPalette.DeepMidnight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
-        }
 
-        // Clipboard Auto-Detect Glass Banner
-        item {
-            AnimatedVisibility(visible = !clipboardUrl.isNullOrBlank()) {
+            // Instant Download Pill when User Pasted a URL into the Search Input
+            AnimatedVisibility(visible = queryContainsUrl != null) {
+                queryContainsUrl?.let { pastedLink ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassPalette.ElectricCyan.copy(alpha = 0.16f))
+                            .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                            .clickable { onExtractUrl(pastedLink, false) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = GlassPalette.ElectricCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "YouTube Link Ready — Tap for Video & MP3 Formats",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlassPalette.ElectricCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Auto-Detected Clipboard Banner (when different from query)
+            AnimatedVisibility(visible = !clipboardUrl.isNullOrBlank() && clipboardUrl != queryContainsUrl) {
                 clipboardUrl?.let { link ->
                     GlassCard(
-                        cornerRadius = 16.dp,
+                        cornerRadius = 14.dp,
                         fillAlpha = 0.14f,
                         borderAccent = GlassPalette.ElectricCyan,
-                        onClick = { onExtractUrl(link) },
-                        contentPadding = PaddingValues(12.dp)
+                        onClick = { onExtractUrl(link, false) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentPaste,
-                                    contentDescription = null,
-                                    tint = GlassPalette.ElectricCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = GlassPalette.ElectricCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Link detected! Tap to Download",
-                                    fontSize = 13.sp,
+                                    text = "Copied Link Detected — Tap for Video / MP3",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = GlassPalette.ElectricCyan
                                 )
@@ -194,12 +352,15 @@ fun ExploreScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = onDismissClipboard) {
+                            IconButton(
+                                onClick = onDismissClipboard,
+                                modifier = Modifier.size(26.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Clear,
                                     contentDescription = "Dismiss",
                                     tint = GlassPalette.TextSecondary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -208,113 +369,53 @@ fun ExploreScreen(
             }
         }
 
-        // Top Frosted Glass Search & Paste Bar
-        item {
-            GlassCard(
-                cornerRadius = 18.dp,
-                fillAlpha = 0.11f,
-                borderAccent = GlassPalette.ElectricCyan.copy(alpha = 0.55f),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (UrlAndFileUtils.isHttpUrl(query)) Icons.Rounded.Link else Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = GlassPalette.ElectricCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search YouTube or paste URL (4K, Playlist, Insta, X)...",
-                                fontSize = 13.sp,
-                                color = GlassPalette.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = GlassPalette.TextPrimary,
-                                fontSize = 14.sp
-                            ),
-                            cursorBrush = SolidColor(GlassPalette.ElectricCyan),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    keyboard?.hide()
-                                    if (query.isNotBlank()) onSubmitQueryOrUrl(query)
-                                }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "Clear",
-                                tint = GlassPalette.TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    GlassAccentButton(
-                        onClick = {
-                            keyboard?.hide()
-                            if (query.isNotBlank()) onSubmitQueryOrUrl(query)
-                        },
-                        cornerRadius = 12.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = if (UrlAndFileUtils.isHttpUrl(query)) "Parse" else "Go",
-                            color = GlassPalette.DeepMidnight,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+        if (useYouTubeBrowser) {
+            YouTubeBrowserView(
+                targetUrlToLoad = pendingWebViewUrl,
+                onTargetUrlConsumed = { pendingWebViewUrl = null },
+                onExtractVideoOrPlaylist = onExtractUrl,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            QuickSearchAndGuideContent(
+                query = query,
+                onQueryChange = onQueryChange,
+                onSubmitQueryOrUrl = onSubmitQueryOrUrl,
+                onExtractUrl = onExtractUrl,
+                searchResults = searchResults,
+                isSearching = isSearching,
+                searchError = searchError,
+                searchHistory = searchHistory,
+                onClearHistory = onClearHistory,
+                onOpenYouTubeBrowser = { useYouTubeBrowser = true },
+                onOpenStatusSaver = onOpenStatusSaver,
+                modifier = Modifier.weight(1f)
+            )
         }
+    }
+}
 
-        // Sub-Navigation Glass Chips
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                chips.forEach { chip ->
-                    GlassChip(
-                        label = chip,
-                        selected = activeChip == chip,
-                        onClick = {
-                            activeChip = chip
-                            when (chip) {
-                                "Trending" -> onSubmitQueryOrUrl("trending music videos 2026")
-                                "Music Mixes" -> onSubmitQueryOrUrl("lofi chill music mix playlist")
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        // Search History Chips
-        if (searchHistory.isNotEmpty() && activeChip != "Sites") {
+@Composable
+private fun QuickSearchAndGuideContent(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmitQueryOrUrl: (String) -> Unit,
+    onExtractUrl: (String, Boolean) -> Unit,
+    searchResults: List<SearchResultItem>,
+    isSearching: Boolean,
+    searchError: String?,
+    searchHistory: List<String>,
+    onClearHistory: () -> Unit,
+    onOpenYouTubeBrowser: () -> Unit,
+    onOpenStatusSaver: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (searchHistory.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -366,111 +467,61 @@ fun ExploreScreen(
             }
         }
 
-        // Quick Platforms & Saved Sites
-        if (activeChip == "Discover" || activeChip == "Sites") {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+        // Quick Shortcut Row
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassCard(
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 16.dp,
+                    borderAccent = GlassPalette.CoralAccent.copy(alpha = 0.6f),
+                    onClick = onOpenYouTubeBrowser,
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircle,
+                            contentDescription = null,
+                            tint = GlassPalette.CoralAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Supported Platforms & Saved Sites",
-                            fontSize = 14.sp,
+                            text = "YouTube Browser",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = GlassPalette.TextPrimary
                         )
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(GlassPalette.ElectricCyan.copy(alpha = 0.16f))
-                                .clickable { showAddSiteDialog = true }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = GlassPalette.ElectricCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Add Site",
-                                fontSize = 11.sp,
-                                color = GlassPalette.ElectricCyan,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                     }
-
-                    savedSites.chunked(3).forEach { rowSites ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowSites.forEach { site ->
-                                GlassCard(
-                                    modifier = Modifier.weight(1f),
-                                    cornerRadius = 14.dp,
-                                    fillAlpha = 0.09f,
-                                    borderAccent = Color(site.accentHex).copy(alpha = 0.55f),
-                                    onClick = {
-                                        onQueryChange(site.url)
-                                    },
-                                    contentPadding = PaddingValues(10.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(site.accentHex).copy(alpha = 0.2f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = site.name.take(2).uppercase(),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(site.accentHex)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = site.name,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = GlassPalette.TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (site.isCustom) {
-                                            Text(
-                                                text = "Remove",
-                                                fontSize = 9.sp,
-                                                color = GlassPalette.CoralAccent,
-                                                modifier = Modifier
-                                                    .padding(top = 2.dp)
-                                                    .clickable { onRemoveCustomSite(site.id) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            repeat(3 - rowSites.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
+                }
+                GlassCard(
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 16.dp,
+                    borderAccent = GlassPalette.EmeraldSuccess.copy(alpha = 0.6f),
+                    onClick = onOpenStatusSaver,
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(GlassPalette.EmeraldSuccess)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "WA Status Saver",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.TextPrimary
+                        )
                     }
                 }
             }
         }
 
-        // Loading / Error Banner for Search
         if (isSearching) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
@@ -486,7 +537,7 @@ fun ExploreScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Searching via on-device yt-dlp engine...",
+                            text = "Searching YouTube...",
                             fontSize = 13.sp,
                             color = GlassPalette.TextPrimary
                         )
@@ -500,17 +551,12 @@ fun ExploreScreen(
                     cornerRadius = 16.dp,
                     borderAccent = GlassPalette.CoralAccent
                 ) {
-                    Text(
-                        text = searchError,
-                        fontSize = 12.sp,
-                        color = GlassPalette.CoralAccent
-                    )
+                    Text(text = searchError, fontSize = 12.sp, color = GlassPalette.CoralAccent)
                 }
             }
         }
 
-        // Search Results
-        if (searchResults.isNotEmpty() && activeChip != "Sites") {
+        if (searchResults.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -521,7 +567,7 @@ fun ExploreScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Results (${searchResults.size})",
+                        text = "YouTube Results (${searchResults.size})",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = GlassPalette.TextPrimary
@@ -532,27 +578,43 @@ fun ExploreScreen(
             items(searchResults, key = { it.id }) { video ->
                 SearchResultCard(
                     item = video,
-                    onDownloadClick = { onExtractUrl(video.webpageUrl) }
+                    onDownloadClick = { onExtractUrl(video.webpageUrl, false) }
                 )
             }
-        }
-
-        // Interactive How-To Guide when no search results are displayed
-        if (searchResults.isEmpty() && !isSearching) {
+        } else if (!isSearching) {
             item {
-                HowToShareDownloadGuideCard()
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
+                    borderAccent = GlassPalette.AzureBlue.copy(alpha = 0.45f)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = GlassPalette.ElectricCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "3 Ways to Download YouTube Videos & MP3",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlassPalette.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = "1. Open YouTube Live tab above, play any video/playlist & tap Download.\n" +
+                                "2. Copy any YouTube video/Shorts/Playlist link & tap Paste icon.\n" +
+                                "3. In official YouTube app tap Share -> ${AppConstants.APP_NAME} to open the bottom format sheet!",
+                            fontSize = 12.sp,
+                            color = GlassPalette.TextSecondary
+                        )
+                    }
+                }
             }
         }
-    }
-
-    if (showAddSiteDialog) {
-        AddCustomSiteDialog(
-            onDismiss = { showAddSiteDialog = false },
-            onSave = { name, url ->
-                onAddCustomSite(name, url)
-                showAddSiteDialog = false
-            }
-        )
     }
 }
 
@@ -573,7 +635,7 @@ private fun SearchResultCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 128.dp, height = 76.dp)
+                    .size(width = 124.dp, height = 72.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White.copy(alpha = 0.08f))
             ) {
@@ -651,110 +713,4 @@ private fun SearchResultCard(
             }
         }
     }
-}
-
-@Composable
-private fun HowToShareDownloadGuideCard() {
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
-        fillAlpha = 0.08f,
-        borderAccent = GlassPalette.AzureBlue.copy(alpha = 0.45f)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = GlassPalette.ElectricCyan,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "How to Download from External Apps",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = GlassPalette.TextPrimary
-                )
-            }
-
-            GuideStepRow("1", "Open YouTube, Instagram, X, or Facebook and tap Share.")
-            GuideStepRow("2", "Choose More -> ${AppConstants.APP_NAME} from the Android sheet.")
-            GuideStepRow("3", "A bottom popup opens immediately — pick 4K/1080p/720p, MP3, or whole Playlist!")
-        }
-    }
-}
-
-@Composable
-private fun GuideStepRow(step: String, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f))
-                .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.5f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = step,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = GlassPalette.ElectricCyan
-            )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            color = GlassPalette.TextSecondary
-        )
-    }
-}
-
-@Composable
-private fun AddCustomSiteDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = GlassPalette.ModalSurface,
-        title = {
-            Text("Add Quick Site", color = GlassPalette.TextPrimary, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Site Name (e.g. Vimeo)") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("URL (e.g. https://vimeo.com)") },
-                    singleLine = true
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    if (name.isNotBlank() && url.isNotBlank()) onSave(name, url)
-                }
-            ) {
-                Text("Save", color = GlassPalette.ElectricCyan, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = GlassPalette.TextSecondary)
-            }
-        }
-    )
 }

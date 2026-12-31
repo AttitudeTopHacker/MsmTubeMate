@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,15 +20,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -44,8 +51,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,11 +74,15 @@ fun DownloadsScreen(
     downloads: List<DownloadItem>,
     onCancel: (String) -> Unit,
     onRetry: (DownloadItem) -> Unit,
-    onDelete: (DownloadItem) -> Unit
+    onDelete: (DownloadItem) -> Unit,
+    onClearFailed: () -> Unit,
+    onOpenDownloadSettings: () -> Unit
 ) {
     val context = LocalContext.current
     var showActiveTab by remember { mutableStateOf(true) }
     var libraryFilter by remember { mutableStateOf("All") }
+    var sortMode by remember { mutableStateOf("Newest") }
+    var itemSearchQuery by remember { mutableStateOf("") }
     var playingItem by remember { mutableStateOf<DownloadItem?>(null) }
 
     val activeItems = remember(downloads) {
@@ -83,37 +96,83 @@ fun DownloadsScreen(
         }
     }
 
-    val completedItems = remember(downloads, libraryFilter) {
-        downloads.filter { it.status == DownloadStatus.COMPLETED }.filter {
-            when (libraryFilter) {
-                "Video" -> !it.isAudio
-                "Music" -> it.isAudio
-                else -> true
-            }
-        }
+    val allCompleted = remember(downloads) {
+        downloads.filter { it.status == DownloadStatus.COMPLETED }
     }
 
-    // Auto-select Completed tab if nothing is active on first visit
-    val effectiveActive = if (activeItems.isEmpty() && showActiveTab && completedItems.isNotEmpty()) false else showActiveTab
+    val completedItems = remember(allCompleted, libraryFilter, sortMode, itemSearchQuery) {
+        allCompleted
+            .filter {
+                when (libraryFilter) {
+                    "Video" -> !it.isAudio
+                    "Audio" -> it.isAudio
+                    else -> true
+                }
+            }
+            .filter {
+                itemSearchQuery.isBlank() || it.title.contains(itemSearchQuery.trim(), ignoreCase = true)
+            }
+            .let { filtered ->
+                when (sortMode) {
+                    "Size" -> filtered.sortedByDescending { it.fileSizeBytes }
+                    "Name" -> filtered.sortedBy { it.title.lowercase() }
+                    else -> filtered.sortedByDescending { it.createdAtMillis }
+                }
+            }
+    }
+
+    val effectiveActive = if (activeItems.isEmpty() && showActiveTab && allCompleted.isNotEmpty()) false else showActiveTab
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Text(
-            text = "Downloads & Player",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = GlassPalette.TextPrimary
-        )
-        Text(
-            text = "Saved to Phone Movies & Music/${AppConstants.DOWNLOAD_FOLDER_NAME}",
-            fontSize = 11.sp,
-            color = GlassPalette.TextSecondary
-        )
+        // Header with Settings Gear
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Downloads & Items",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = GlassPalette.TextPrimary
+                )
+                Text(
+                    text = "${allCompleted.size} Saved • ${UrlAndFileUtils.formatBytes(allCompleted.sumOf { it.fileSizeBytes })}",
+                    fontSize = 11.sp,
+                    color = GlassPalette.ElectricCyan
+                )
+            }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            GlassCard(
+                onClick = onOpenDownloadSettings,
+                cornerRadius = 14.dp,
+                borderAccent = GlassPalette.ElectricCyan.copy(alpha = 0.55f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Download Settings",
+                        tint = GlassPalette.ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Settings",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassPalette.TextPrimary
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Segmented Glass Toggle
         GlassCard(
@@ -129,7 +188,7 @@ fun DownloadsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 SegmentPill(
-                    title = "Downloaded (${downloads.count { it.status == DownloadStatus.COMPLETED }})",
+                    title = "Downloaded (${allCompleted.size})",
                     selected = !effectiveActive,
                     onClick = { showActiveTab = false },
                     modifier = Modifier.weight(1f)
@@ -137,15 +196,108 @@ fun DownloadsScreen(
             }
         }
 
+        if (effectiveActive && activeItems.any { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELED }) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { onClearFailed() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = GlassPalette.CoralAccent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Clear Failed",
+                        fontSize = 11.sp,
+                        color = GlassPalette.CoralAccent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         if (!effectiveActive) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("All", "Video", "Music").forEach { f ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("All", "Video", "Audio").forEach { f ->
                     GlassChip(
                         label = f,
                         selected = libraryFilter == f,
                         onClick = { libraryFilter = f }
                     )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                listOf("Newest", "Size", "Name").forEach { s ->
+                    GlassChip(
+                        label = "Sort: $s",
+                        selected = sortMode == s,
+                        onClick = { sortMode = s }
+                    )
+                }
+            }
+
+            if (allCompleted.size >= 3) {
+                Spacer(modifier = Modifier.height(8.dp))
+                GlassCard(
+                    cornerRadius = 12.dp,
+                    fillAlpha = 0.07f,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = GlassPalette.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (itemSearchQuery.isEmpty()) {
+                                Text(
+                                    text = "Filter downloaded items...",
+                                    fontSize = 12.sp,
+                                    color = GlassPalette.TextMuted
+                                )
+                            }
+                            BasicTextField(
+                                value = itemSearchQuery,
+                                onValueChange = { itemSearchQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = GlassPalette.TextPrimary, fontSize = 12.sp),
+                                cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (itemSearchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "Clear",
+                                tint = GlassPalette.TextSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { itemSearchQuery = "" }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -176,14 +328,14 @@ fun DownloadsScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (effectiveActive) "No active downloads" else "No offline media saved yet",
+                            text = if (effectiveActive) "No active downloads" else "No matching offline items",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = GlassPalette.TextPrimary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Search in Explore or share any link from YouTube / Instagram / X to start.",
+                            text = "Browse YouTube tab, paste a link, or share from YouTube to download Video or MP3.",
                             fontSize = 12.sp,
                             color = GlassPalette.TextSecondary
                         )
@@ -434,7 +586,7 @@ private fun CompletedDownloadCard(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "${item.formatLabel} • ${UrlAndFileUtils.formatBytes(item.fileSizeBytes)} • ${item.platform}",
+                    text = "${if (item.isAudio) "Audio" else "Video"} • ${item.formatLabel} • ${UrlAndFileUtils.formatBytes(item.fileSizeBytes)}",
                     fontSize = 11.sp,
                     color = GlassPalette.TextSecondary,
                     maxLines = 1,

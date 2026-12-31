@@ -22,17 +22,17 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 class DownloadCoordinator(
     private val context: Context,
@@ -40,7 +40,7 @@ class DownloadCoordinator(
     private val ytDlpEngine: YtDlpEngine
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val concurrencyGate = Semaphore(2)
+    private val activeRunningCount = AtomicInteger(0)
 
     private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
@@ -88,7 +88,7 @@ class DownloadCoordinator(
                 thumbnailUrl = entry.thumbnailUrl,
                 isAudio = format.category == MediaCategory.AUDIO,
                 status = DownloadStatus.QUEUED,
-                statusDetail = "Batch queued..."
+                statusDetail = "Playlist batch queued..."
             )
             addAndStartTask(task, format)
         }
@@ -99,15 +99,46 @@ class DownloadCoordinator(
         startForegroundServiceIfNeeded()
 
         scope.launch {
-            concurrencyGate.withPermit {
-                runTask(task.id, format)
+            while (true) {
+                val settings = storageManager.getSettingsSnapshot()
+                val currentTask = _downloads.value.firstOrNull { it.id == task.id } ?: return@launch
+                if (currentTask.status == DownloadStatus.CANCELED) return@launch
+
+                val currentRunning = activeRunningCount.get()
+                if (currentRunning < settings.maxConcurrentDownloads &&
+                    activeRunningCount.compareAndSet(currentRunning, currentRunning + 1)
+                ) {
+                    try {
+                        runTask(task.id, format, settings.wifiOnly, settings.fastFragmentDownload)
+                    } finally {
+                        activeRunningCount.decrementAndGet()
+                    }
+                    break
+                }
+                delay(400)
             }
         }
     }
 
-    private suspend fun runTask(taskId: String, format: MediaFormatOption) {
+    private suspend fun runTask(
+        taskId: String,
+        format: MediaFormatOption,
+        wifiOnly: Boolean,
+        fastFragments: Boolean
+    ) {
         val current = _downloads.value.firstOrNull { it.id == taskId } ?: return
         if (current.status == DownloadStatus.CANCELED) return
+
+        if (wifiOnly && !UrlAndFileUtils.isWifiConnected(context)) {
+            updateTask(taskId) {
+                it.copy(
+                    status = DownloadStatus.FAILED,
+                    statusDetail = "Wi-Fi Only mode enabled in Download Settings"
+                )
+            }
+            storageManager.saveDownloadRecords(_downloads.value)
+            return
+        }
 
         val stagingDir = File(context.filesDir, "ytdl_staging/$taskId").apply { mkdirs() }
         val safeTitle = UrlAndFileUtils.sanitizeFileName(current.title)
@@ -130,7 +161,8 @@ class DownloadCoordinator(
                 url = current.sourceUrl,
                 outputTemplate = outputTemplate,
                 format = format,
-                processId = taskId
+                processId = taskId,
+                fastFragments = fastFragments
             ) { progress, eta, line ->
                 val isMerging = "ffmpeg" in line.lowercase() ||
                     "merging" in line.lowercase() ||
@@ -181,7 +213,7 @@ class DownloadCoordinator(
                 updateTask(taskId) {
                     it.copy(
                         status = DownloadStatus.FAILED,
-                        statusDetail = t.message?.take(100) ?: "Download failed"
+                        statusDetail = t.message?.take(120) ?: "Download failed"
                     )
                 }
             }
@@ -210,6 +242,17 @@ class DownloadCoordinator(
                 }
             }
             _downloads.update { list -> list.filterNot { it.id == item.id } }
+            storageManager.saveDownloadRecords(_downloads.value)
+        }
+    }
+
+    fun clearFailedAndCanceled() {
+        scope.launch {
+            _downloads.update { list ->
+                list.filterNot {
+                    it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELED
+                }
+            }
             storageManager.saveDownloadRecords(_downloads.value)
         }
     }

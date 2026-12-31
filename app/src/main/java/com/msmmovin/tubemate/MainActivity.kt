@@ -13,9 +13,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.msmmovin.tubemate.ui.MainShellScreen
 import com.msmmovin.tubemate.ui.MainViewModel
 import com.msmmovin.tubemate.ui.theme.MsmTubeMateTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -41,9 +44,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        scheduleClipboardCheck()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            scheduleClipboardCheck()
+        }
+    }
+
+    private fun scheduleClipboardCheck() {
+        lifecycleScope.launch {
+            delay(200)
             checkClipboardForUrl()
         }
     }

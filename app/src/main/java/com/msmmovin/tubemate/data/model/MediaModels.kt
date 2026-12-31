@@ -62,6 +62,7 @@ data class MediaExtractionResult(
     val webpageUrl: String,
     val platform: PlatformType,
     val isPlaylist: Boolean,
+    val associatedPlaylistUrl: String? = null,
     val playlistEntries: List<PlaylistEntryItem> = emptyList(),
     val audioFormats: List<MediaFormatOption> = emptyList(),
     val videoFormats: List<MediaFormatOption> = emptyList()
@@ -104,6 +105,15 @@ data class DownloadItem(
     val statusDetail: String = "",
     val fileSizeBytes: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+data class DownloadSettings(
+    val defaultVideoQuality: String = "ASK",
+    val defaultAudioFormat: String = "ASK",
+    val maxConcurrentDownloads: Int = 2,
+    val wifiOnly: Boolean = false,
+    val fastFragmentDownload: Boolean = true,
+    val autoDetectClipboard: Boolean = true
 )
 
 data class StatusItem(

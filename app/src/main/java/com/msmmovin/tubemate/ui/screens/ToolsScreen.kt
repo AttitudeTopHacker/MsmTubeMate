@@ -1,6 +1,5 @@
 package com.msmmovin.tubemate.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,25 +17,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msmmovin.tubemate.config.AppConstants
+import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
@@ -48,8 +45,8 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 fun ToolsScreen(
     engineVersion: String,
     isUpdatingEngine: Boolean,
-    defaultQuality: String,
-    onSelectDefaultQuality: (String) -> Unit,
+    downloadSettings: DownloadSettings,
+    onOpenDownloadSettings: () -> Unit,
     onOpenStatusSaver: () -> Unit,
     onUpdateEngine: () -> Unit
 ) {
@@ -63,25 +60,81 @@ fun ToolsScreen(
         item {
             Column {
                 Text(
-                    text = "Tools & Engine",
+                    text = "Settings & Tools",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = GlassPalette.TextPrimary
                 )
                 Text(
-                    text = "WhatsApp Status Saver & On-Device Preferences",
+                    text = "Download Settings, Status Saver & Engine",
                     fontSize = 12.sp,
                     color = GlassPalette.TextSecondary
                 )
             }
         }
 
-        // WhatsApp Status Saver Primary Feature Card
+        // Snaptube-Style Download Settings Card
         item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 22.dp,
-                fillAlpha = 0.12f,
+                fillAlpha = 0.11f,
+                borderAccent = GlassPalette.ElectricCyan,
+                onClick = onOpenDownloadSettings
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                tint = GlassPalette.ElectricCyan,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Download Settings",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlassPalette.TextPrimary
+                            )
+                            Text(
+                                text = "Video: ${downloadSettings.defaultVideoQuality} • Audio: ${downloadSettings.defaultAudioFormat} • Max ${downloadSettings.maxConcurrentDownloads} tasks",
+                                fontSize = 12.sp,
+                                color = GlassPalette.TextSecondary
+                            )
+                        }
+                    }
+
+                    GlassAccentButton(
+                        onClick = onOpenDownloadSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Open Download & Default Settings",
+                            color = GlassPalette.DeepMidnight,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // WhatsApp Status Saver Card
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                fillAlpha = 0.11f,
                 borderAccent = GlassPalette.EmeraldSuccess,
                 onClick = onOpenStatusSaver
             ) {
@@ -110,7 +163,7 @@ fun ToolsScreen(
                                 color = GlassPalette.TextPrimary
                             )
                             Text(
-                                text = "Supports WhatsApp & WhatsApp Business (Android 7–16+ SAF)",
+                                text = "WhatsApp & WhatsApp Business (Save photos & videos)",
                                 fontSize = 12.sp,
                                 color = GlassPalette.TextSecondary
                             )
@@ -125,7 +178,7 @@ fun ToolsScreen(
                             text = "Open Status Gallery",
                             color = GlassPalette.DeepMidnight,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            fontSize = 13.sp
                         )
                     }
                 }
@@ -137,7 +190,7 @@ fun ToolsScreen(
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 20.dp,
-                borderAccent = GlassPalette.ElectricCyan.copy(alpha = 0.45f)
+                borderAccent = GlassPalette.AzureBlue.copy(alpha = 0.5f)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -155,7 +208,7 @@ fun ToolsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "yt-dlp + FFmpeg Core Engine",
+                                    text = "YouTube Extractor Engine (yt-dlp)",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = GlassPalette.TextPrimary
@@ -184,7 +237,7 @@ fun ToolsScreen(
                     }
 
                     Text(
-                        text = "Keep extractor updated directly inside the app whenever YouTube, Instagram, or X update their video streams.",
+                        text = "Auto-updates in background so YouTube 4K, Playlists, and MP3 extraction keep working reliably.",
                         fontSize = 12.sp,
                         color = GlassPalette.TextSecondary
                     )
@@ -192,63 +245,7 @@ fun ToolsScreen(
             }
         }
 
-        // Default Quality & Local Storage Info
-        item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Folder,
-                            contentDescription = null,
-                            tint = GlassPalette.AzureBlue,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Local Storage & Preferences",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassPalette.TextPrimary
-                        )
-                    }
-
-                    Text(
-                        text = "Preferred Quick Quality (DataStore):",
-                        fontSize = 12.sp,
-                        color = GlassPalette.TextSecondary
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("720p", "1080p", "320k", "128k").forEach { q ->
-                            GlassChip(
-                                label = q.uppercase(),
-                                selected = defaultQuality == q,
-                                onClick = {
-                                    onSelectDefaultQuality(q)
-                                    Toast.makeText(context, "Default set to $q", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-                    Text(
-                        text = "• Videos saved in: Movies/${AppConstants.DOWNLOAD_FOLDER_NAME}\n" +
-                            "• Music saved in: Music/${AppConstants.DOWNLOAD_FOLDER_NAME}\n" +
-                            "• WhatsApp Statuses saved in: Pictures & Movies/${AppConstants.DOWNLOAD_FOLDER_NAME}\n" +
-                            "• Mode: 100% Local Storage (No Sign-In / No Cloud Database)",
-                        fontSize = 12.sp,
-                        color = GlassPalette.TextSecondary
-                    )
-                }
-            }
-        }
-
-        // Share App & Mandatory About / Legal Section
+        // About & Mandatory Branding Section
         item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -310,7 +307,7 @@ fun ToolsScreen(
                     }
 
                     Text(
-                        text = "Native Kotlin + Jetpack Compose smart downloader powered by on-device yt-dlp & FFmpeg.",
+                        text = "100% Native Android (arm64-v8a) Kotlin + Jetpack Compose smart downloader using local storage.",
                         fontSize = 12.sp,
                         color = GlassPalette.TextSecondary
                     )
@@ -319,7 +316,7 @@ fun ToolsScreen(
                         onClick = {
                             UrlAndFileUtils.shareText(
                                 context,
-                                "Check out ${AppConstants.APP_NAME} — 4K Video, MP3, Playlist Downloader & WhatsApp Status Saver! (${AppConstants.ORG_COPYRIGHT})"
+                                "Check out ${AppConstants.APP_NAME} — YouTube 4K, Playlists, MP3 Downloader & WhatsApp Status Saver! (${AppConstants.ORG_COPYRIGHT})"
                             )
                         },
                         modifier = Modifier.fillMaxWidth()

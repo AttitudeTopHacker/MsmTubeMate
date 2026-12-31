@@ -35,12 +35,13 @@ class MsmTubeMateApp : Application() {
         createNotificationChannel()
 
         storageManager = LocalStorageManager(this)
-        ytDlpEngine = YtDlpEngine(this)
+        ytDlpEngine = YtDlpEngine(this, storageManager)
         downloadCoordinator = DownloadCoordinator(this, storageManager, ytDlpEngine)
         statusRepository = WhatsAppStatusRepository(this, storageManager)
 
         appScope.launch {
             ytDlpEngine.ensureInitialized()
+            ytDlpEngine.autoUpdateIfStale()
         }
     }
 

@@ -6,10 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.msmmovin.tubemate.MsmTubeMateApp
 import com.msmmovin.tubemate.data.model.DownloadItem
+import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
-import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,11 +32,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val searchHistory: StateFlow<List<String>> = storageManager.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val savedSites: StateFlow<List<SavedSite>> = storageManager.savedSitesFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val defaultQuality: StateFlow<String> = storageManager.defaultQualityFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "720p")
+    val downloadSettings: StateFlow<DownloadSettings> = storageManager.downloadSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DownloadSettings())
 
     val waTreeUri: StateFlow<String?> = storageManager.whatsappTreeUriFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -88,6 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onClipboardDetected(rawText: String?) {
+        if (!downloadSettings.value.autoDetectClipboard) return
         val url = UrlAndFileUtils.extractFirstUrl(rawText) ?: return
         if (url == lastIgnoredClipboardUrl) return
         _clipboardUrl.value = url
@@ -102,8 +100,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
 
-        if (UrlAndFileUtils.isHttpUrl(trimmed)) {
-            extractUrl(trimmed)
+        val extractedUrl = UrlAndFileUtils.extractFirstUrl(trimmed)
+        if (extractedUrl != null) {
+            extractUrl(extractedUrl, forcePlaylist = false)
         } else {
             searchYouTube(trimmed)
         }
@@ -131,12 +130,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun extractUrl(url: String) {
+    fun extractUrl(url: String, forcePlaylist: Boolean = false) {
         viewModelScope.launch {
             _clipboardUrl.value = null
             lastIgnoredClipboardUrl = url
             _isExtracting.value = true
-            val res = ytDlpEngine.extractMedia(url)
+            val res = ytDlpEngine.extractMedia(url, forcePlaylist = forcePlaylist)
             _isExtracting.value = false
             res.fold(
                 onSuccess = { result ->
@@ -160,7 +159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startSingleDownload(extraction: MediaExtractionResult, format: MediaFormatOption) {
         downloadCoordinator.enqueueSingle(extraction, format)
         _extractionResult.value = null
-        Toast.makeText(app, "Downloading: ${extraction.title}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(app, "Downloading ${format.label}: ${extraction.title}", Toast.LENGTH_SHORT).show()
     }
 
     fun startPlaylistDownload(
@@ -179,21 +178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addCustomSite(name: String, url: String) {
+    fun updateDownloadSettings(transform: (DownloadSettings) -> DownloadSettings) {
         viewModelScope.launch {
-            storageManager.addSavedSite(name, url)
-        }
-    }
-
-    fun removeCustomSite(siteId: String) {
-        viewModelScope.launch {
-            storageManager.removeSavedSite(siteId)
-        }
-    }
-
-    fun setDefaultQuality(quality: String) {
-        viewModelScope.launch {
-            storageManager.setDefaultQuality(quality)
+            storageManager.updateDownloadSettings(transform)
         }
     }
 

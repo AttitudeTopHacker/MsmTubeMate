@@ -11,10 +11,14 @@ android {
         applicationId = "com.msmmovin.tubemate"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
 
         buildConfigField("String", "ORG_COPYRIGHT", "\"ORG: msm.movin 2022\"")
         buildConfigField("String", "APP_BRAND_NAME", "\"Msm TubeMate\"")
@@ -33,15 +37,6 @@ android {
         }
         debug {
             isMinifyEnabled = false
-        }
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = true
         }
     }
 

@@ -22,12 +22,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -47,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +68,7 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 fun FormatSelectionBottomSheet(
     extraction: MediaExtractionResult,
     onSelectFormat: (MediaFormatOption) -> Unit,
+    onSwitchToPlaylist: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -81,6 +81,7 @@ fun FormatSelectionBottomSheet(
         FormatPickerContent(
             extraction = extraction,
             onSelectFormat = onSelectFormat,
+            onSwitchToPlaylist = onSwitchToPlaylist,
             onDismiss = onDismiss
         )
     }
@@ -90,6 +91,7 @@ fun FormatSelectionBottomSheet(
 fun FormatPickerContent(
     extraction: MediaExtractionResult,
     onSelectFormat: (MediaFormatOption) -> Unit,
+    onSwitchToPlaylist: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var showMoreAudio by remember { mutableStateOf(false) }
@@ -183,11 +185,46 @@ fun FormatPickerContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // Optional Playlist Switch if URL also carried a playlist (&list=...)
+        if (!extraction.associatedPlaylistUrl.isNullOrBlank() && onSwitchToPlaylist != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 14.dp,
+                fillAlpha = 0.12f,
+                borderAccent = GlassPalette.ElectricCyan,
+                onClick = { onSwitchToPlaylist(extraction.associatedPlaylistUrl) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            tint = GlassPalette.ElectricCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "This video is inside a Playlist — Download Full Playlist?",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GlassPalette.ElectricCyan
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
         HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Music / Audio Section
+        // Music / Audio Section (MP3 / M4A Audio Only)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -202,7 +239,7 @@ fun FormatPickerContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Music & Audio",
+                    text = "Music / Audio Only (MP3 & M4A)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = GlassPalette.TextPrimary
@@ -217,7 +254,7 @@ fun FormatPickerContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (showMoreAudio) "Less" else "More formats",
+                        text = if (showMoreAudio) "Less" else "More MP3",
                         fontSize = 12.sp,
                         color = GlassPalette.ElectricCyan,
                         fontWeight = FontWeight.SemiBold
@@ -244,7 +281,7 @@ fun FormatPickerContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Video Section
+        // Video Formats Section (MP4 with Video + Audio)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -259,7 +296,7 @@ fun FormatPickerContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Video Formats (HD / 2K / 4K)",
+                    text = "Video Formats (MP4 • HD / 2K / 4K)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = GlassPalette.TextPrimary
@@ -274,7 +311,7 @@ fun FormatPickerContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (showMoreVideo) "Less" else "More formats",
+                        text = if (showMoreVideo) "Less" else "All Res",
                         fontSize = 12.sp,
                         color = GlassPalette.AzureBlue,
                         fontWeight = FontWeight.SemiBold
@@ -421,7 +458,7 @@ fun PlaylistPickerContent(
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlaylistPlay,
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                     contentDescription = null,
                     tint = GlassPalette.ElectricCyan,
                     modifier = Modifier.size(26.dp)
@@ -455,9 +492,8 @@ fun PlaylistPickerContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Select Quality Preset
         Text(
-            text = "Batch Format",
+            text = "Choose Batch Video / Audio Format",
             fontSize = 12.sp,
             color = GlassPalette.TextSecondary,
             fontWeight = FontWeight.SemiBold
@@ -475,7 +511,6 @@ fun PlaylistPickerContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Select All Toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
