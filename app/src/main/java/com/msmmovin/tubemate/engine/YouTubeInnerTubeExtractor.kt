@@ -79,8 +79,7 @@ object YouTubeInnerTubeExtractor {
         val bucket: Int,
         val isPortrait: Boolean,
         val hasAudio: Boolean,
-        val isH264Mp4: Boolean,
-        val isMp4: Boolean,
+        val codecPriority: Int,
         val fps: Int,
         val bitrate: Long,
         val contentLength: Long
@@ -99,6 +98,9 @@ object YouTubeInnerTubeExtractor {
         videoId: String,
         associatedPlaylistUrl: String?
     ): MediaExtractionResult? {
+        var bestResult: MediaExtractionResult? = null
+        var bestMaxRes = 0
+
         for (client in PLAYER_CLIENTS) {
             val result = runCatching {
                 fetchFromPlayerClient(videoId, client, associatedPlaylistUrl)
@@ -107,10 +109,37 @@ object YouTubeInnerTubeExtractor {
             }.getOrNull()
 
             if (result != null && (result.videoFormats.isNotEmpty() || result.audioFormats.any { it.directAudioUrl != null })) {
-                return result
+                val maxRes = result.videoFormats.maxOfOrNull { parseResolutionBucket(it.label) ?: 0 } ?: 0
+                val hasAdaptive = result.videoFormats.any { !it.directAudioUrl.isNullOrBlank() }
+                if (bestResult == null || maxRes > bestMaxRes) {
+                    bestResult = result
+                    bestMaxRes = maxRes
+                }
+                // Stop early once we have full HD/2K/4K adaptive tree; otherwise check IOS/ANDROID for higher quality!
+                if (maxRes >= 1080 && hasAdaptive) {
+                    return bestResult
+                }
             }
         }
-        return null
+        return bestResult
+    }
+
+    fun parseResolutionBucket(label: String): Int? {
+        val numeric = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
+            .find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (numeric != null) return numeric
+        val lower = label.lowercase()
+        return when {
+            "4k" in lower || "2160p" in lower -> 2160
+            "2k" in lower || "1440p" in lower -> 1440
+            "1080p" in lower -> 1080
+            "720p" in lower -> 720
+            "480p" in lower -> 480
+            "360p" in lower -> 360
+            "240p" in lower -> 240
+            "144p" in lower -> 144
+            else -> null
+        }
     }
 
     fun resolveMatchingFormatForDownload(
@@ -125,17 +154,19 @@ object YouTubeInnerTubeExtractor {
             } ?: extracted.audioFormats.firstOrNull { !it.directAudioUrl.isNullOrBlank() }
         }
 
-        val targetRes = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
-            .find(requestedFormat.label)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val withUrls = extracted.videoFormats.filter { !it.directVideoUrl.isNullOrBlank() }
+        val targetRes = parseResolutionBucket(requestedFormat.label)
+        val withUrls = extracted.videoFormats
+            .filter { !it.directVideoUrl.isNullOrBlank() }
+            .sortedBy { parseResolutionBucket(it.label) ?: 0 }
         if (withUrls.isEmpty()) return null
         if (targetRes == null) return withUrls.lastOrNull()
 
-        return withUrls.filter {
-            val r = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
-                .find(it.label)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 720
-            r <= targetRes
-        }.lastOrNull() ?: withUrls.first()
+        // 1. Exact selected quality if available
+        withUrls.firstOrNull { (parseResolutionBucket(it.label) ?: 0) == targetRes }?.let { return it }
+        // 2. Otherwise pick the video's TOP quality strictly below targetRes (e.g. 1080p selected -> picks 720p or 360p top!)
+        withUrls.lastOrNull { (parseResolutionBucket(it.label) ?: 0) < targetRes }?.let { return it }
+        // 3. Fallback to lowest available if all formats exceed targetRes
+        return withUrls.first()
     }
 
     private fun fetchFromPlayerClient(
@@ -239,6 +270,15 @@ object YouTubeInnerTubeExtractor {
                         else -> 2160
                     }
 
+                    val codecScore = when {
+                        "avc1" in mime -> 4      // H.264: 100% hardware decode, zero lag
+                        "vp9" in mime || "vp09" in mime -> 3 // Hardware VP9 on arm64 phones
+                        "hev1" in mime || "hvc1" in mime -> 2
+                        "av01" in mime -> 1      // Avoid software-decoded AV1 lag whenever H.264/VP9 exists
+                        mime.startsWith("video/mp4") -> 3
+                        else -> 2
+                    }
+
                     videoCandidates.add(
                         ParsedVideoStream(
                             itag = itag,
@@ -247,8 +287,7 @@ object YouTubeInnerTubeExtractor {
                             bucket = bucket,
                             isPortrait = height > width && width > 0,
                             hasAudio = hasMuxedAudio,
-                            isH264Mp4 = mime.startsWith("video/mp4") && "avc1" in mime,
-                            isMp4 = mime.startsWith("video/mp4"),
+                            codecPriority = codecScore,
                             fps = obj.optInt("fps", 30),
                             bitrate = bitrate,
                             contentLength = len
@@ -277,8 +316,7 @@ object YouTubeInnerTubeExtractor {
             val eligible = if (bestAudio == null) streams.filter { it.hasAudio } else streams
             val best = eligible.maxWithOrNull(
                 compareBy<ParsedVideoStream>(
-                    { it.isH264Mp4 },
-                    { it.isMp4 },
+                    { it.codecPriority },
                     { it.hasAudio && bucket <= 360 },
                     { it.fps >= 50 },
                     { it.bitrate }
@@ -535,7 +573,7 @@ object YouTubeInnerTubeExtractor {
             MediaFormatOption(
                 id = "pl_360",
                 label = "360p Fast",
-                subtitle = "Playlist Video MP4",
+                subtitle = "Up to 360p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
@@ -544,7 +582,7 @@ object YouTubeInnerTubeExtractor {
             MediaFormatOption(
                 id = "pl_480",
                 label = "480p",
-                subtitle = "Playlist Video MP4",
+                subtitle = "Up to 480p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
@@ -553,7 +591,7 @@ object YouTubeInnerTubeExtractor {
             MediaFormatOption(
                 id = "pl_720",
                 label = "720p HD",
-                subtitle = "Playlist HD MP4",
+                subtitle = "Up to 720p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
@@ -562,10 +600,28 @@ object YouTubeInnerTubeExtractor {
             MediaFormatOption(
                 id = "pl_1080",
                 label = "1080p Full HD",
-                subtitle = "Playlist FHD MP4",
+                subtitle = "Up to 1080p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_1440",
+                label = "2K 1440p",
+                subtitle = "Up to 2K MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_2160",
+                label = "4K / Best",
+                subtitle = "Top quality up to 4K",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best",
                 isPrimary = true
             )
         )

@@ -446,7 +446,12 @@ fun PlaylistPickerContent(
             .distinctBy { it.id }
     }
     var selectedPreset by remember(presets) {
-        mutableStateOf(presets.firstOrNull() ?: extraction.videoFormats.first())
+        mutableStateOf(
+            presets.firstOrNull { it.id == "pl_1080" }
+                ?: presets.firstOrNull { it.id == "pl_720" }
+                ?: presets.firstOrNull()
+                ?: extraction.videoFormats.first()
+        )
     }
     var filterQuery by remember(extraction) { mutableStateOf("") }
     var rangeFromText by remember(extraction) { mutableStateOf("1") }
@@ -530,6 +535,16 @@ fun PlaylistPickerContent(
             fontSize = 12.sp,
             color = GlassPalette.TextSecondary,
             fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = if (selectedPreset.category == MediaCategory.VIDEO) {
+                "Downloads ${selectedPreset.label} per video (uses top available quality if lower)"
+            } else {
+                "Extracts ${selectedPreset.label} audio for each selected track"
+            },
+            fontSize = 11.sp,
+            color = GlassPalette.ElectricCyan.copy(alpha = 0.85f)
         )
         Spacer(modifier = Modifier.height(6.dp))
         Row(

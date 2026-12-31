@@ -111,36 +111,27 @@ object DirectMediaDownloader {
             onProgress((0.55f + pct * 0.35f).coerceIn(0.55f, 0.90f), "Downloading audio ${(pct * 100).toInt()}%")
         }
 
-        onProgress(0.93f, "Merging video & audio...")
+        onProgress(0.93f, "Merging video & audio (faststart)...")
 
-        // Prefer pure Android MediaMuxer when H264/HEVC MP4 + AAC M4A
-        val muxedWithAndroid = if (videoExt == "mp4") {
-            runCatching {
-                muxMp4AndM4a(videoPart, audioPart, outMp4)
-                outMp4.exists() && outMp4.length() > 0L
-            }.getOrDefault(false)
-        } else {
-            false
-        }
-
-        if (!muxedWithAndroid) {
-            outMp4.delete()
-            val copyWorked = runCatching {
-                runFfmpeg(
-                    context = context,
-                    args = listOf(
-                        "-y",
-                        "-i", videoPart.absolutePath,
-                        "-i", audioPart.absolutePath,
-                        "-c", "copy",
-                        outMp4.absolutePath
-                    )
+        // Primary: FFmpeg copy + faststart preserves exact B-frame PTS/DTS & proper A/V interleaving (zero lag!)
+        var mergedOk = runCatching {
+            runFfmpeg(
+                context = context,
+                args = listOf(
+                    "-y",
+                    "-i", videoPart.absolutePath,
+                    "-i", audioPart.absolutePath,
+                    "-c", "copy",
+                    "-movflags", "+faststart",
+                    outMp4.absolutePath
                 )
-                outMp4.exists() && outMp4.length() > 0L
-            }.getOrDefault(false)
+            )
+            outMp4.exists() && outMp4.length() > 0L
+        }.getOrDefault(false)
 
-            if (!copyWorked) {
-                outMp4.delete()
+        if (!mergedOk) {
+            outMp4.delete()
+            mergedOk = runCatching {
                 runFfmpeg(
                     context = context,
                     args = listOf(
@@ -149,9 +140,19 @@ object DirectMediaDownloader {
                         "-i", audioPart.absolutePath,
                         "-c:v", "copy",
                         "-c:a", "aac",
+                        "-movflags", "+faststart",
                         outMp4.absolutePath
                     )
                 )
+                outMp4.exists() && outMp4.length() > 0L
+            }.getOrDefault(false)
+        }
+
+        // Last-resort Android MediaMuxer fallback only if FFmpeg unavailable
+        if (!mergedOk && videoExt == "mp4") {
+            outMp4.delete()
+            runCatching {
+                muxMp4AndM4a(videoPart, audioPart, outMp4)
             }
         }
 

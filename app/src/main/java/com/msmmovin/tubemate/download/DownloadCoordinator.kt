@@ -242,6 +242,18 @@ class DownloadCoordinator(
 
             var producedFile: File? = null
             if (directFormat != null) {
+                val requestedRes = YouTubeInnerTubeExtractor.parseResolutionBucket(format.label)
+                val actualRes = YouTubeInnerTubeExtractor.parseResolutionBucket(directFormat.label)
+                val resolvedLabel = when {
+                    current.isAudio -> directFormat.label
+                    requestedRes != null && actualRes != null && actualRes < requestedRes ->
+                        "${directFormat.label} (Max)"
+                    else -> directFormat.label
+                }
+                if (resolvedLabel != current.formatLabel) {
+                    updateTask(taskId) { it.copy(formatLabel = resolvedLabel) }
+                }
+
                 producedFile = runCatching {
                     DirectMediaDownloader.download(
                         context = context,
@@ -267,6 +279,10 @@ class DownloadCoordinator(
                         }
                     }
                 }.getOrNull()
+
+                if (producedFile == null && resolvedLabel != format.label) {
+                    updateTask(taskId) { it.copy(formatLabel = format.label) }
+                }
             }
 
             if (producedFile == null) {
@@ -444,8 +460,7 @@ class DownloadCoordinator(
                 "bestaudio/best"
             }
         } else {
-            val resCap = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
-                .find(item.formatLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val resCap = YouTubeInnerTubeExtractor.parseResolutionBucket(item.formatLabel)
             if (resCap != null) {
                 "bestvideo[height<=$resCap]+bestaudio[ext=m4a]/bestvideo[height<=$resCap]+bestaudio/best[height<=$resCap]/best"
             } else {

@@ -441,8 +441,7 @@ class YtDlpEngine(
             val fallbackSelector = if (format.category == MediaCategory.AUDIO) {
                 "bestaudio[ext=m4a]/bestaudio/best"
             } else {
-                val resCap = Regex("""\b(144|240|360|480|720|1080|1440|2160)\b""")
-                    .find(format.label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val resCap = YouTubeInnerTubeExtractor.parseResolutionBucket(format.label)
                 if (resCap != null) {
                     "${format.ytDlpFormatSelector}/bestvideo[height<=$resCap]+bestaudio/best[height<=$resCap]/best"
                 } else {
@@ -578,7 +577,7 @@ class YtDlpEngine(
             MediaFormatOption(
                 id = "pl_360",
                 label = "360p Fast",
-                subtitle = "Playlist Video MP4",
+                subtitle = "Up to 360p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
@@ -587,7 +586,7 @@ class YtDlpEngine(
             MediaFormatOption(
                 id = "pl_480",
                 label = "480p",
-                subtitle = "Playlist Video MP4",
+                subtitle = "Up to 480p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
@@ -596,7 +595,7 @@ class YtDlpEngine(
             MediaFormatOption(
                 id = "pl_720",
                 label = "720p HD",
-                subtitle = "Playlist HD MP4",
+                subtitle = "Up to 720p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
@@ -605,10 +604,28 @@ class YtDlpEngine(
             MediaFormatOption(
                 id = "pl_1080",
                 label = "1080p Full HD",
-                subtitle = "Playlist FHD MP4",
+                subtitle = "Up to 1080p MP4",
                 category = MediaCategory.VIDEO,
                 extension = "mp4",
                 ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_1440",
+                label = "2K 1440p",
+                subtitle = "Up to 2K MP4",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
+                isPrimary = true
+            ),
+            MediaFormatOption(
+                id = "pl_2160",
+                label = "4K / Best",
+                subtitle = "Top quality up to 4K",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best",
                 isPrimary = true
             )
         )
@@ -619,7 +636,7 @@ class YtDlpEngine(
         val bucket: Int,
         val isPortrait: Boolean,
         val hasAudio: Boolean,
-        val isMp4Container: Boolean,
+        val codecPriority: Int,
         val fps: Double,
         val tbr: Double,
         val estimatedBytes: Long
@@ -682,13 +699,23 @@ class YtDlpEngine(
                     else -> 0L
                 }
 
+                val vcodecLower = vcodec.lowercase()
+                val codecScore = when {
+                    "avc1" in vcodecLower || "h264" in vcodecLower -> 4
+                    "vp9" in vcodecLower || "vp09" in vcodecLower -> 3
+                    "hev1" in vcodecLower || "hvc1" in vcodecLower -> 2
+                    "av01" in vcodecLower -> 1
+                    ext == "mp4" -> 3
+                    else -> 2
+                }
+
                 candidatesByBucket.getOrPut(bucket) { mutableListOf() }.add(
                     CandidateVideoStream(
                         formatId = formatId,
                         bucket = bucket,
                         isPortrait = height > width && width > 0,
                         hasAudio = hasAudio,
-                        isMp4Container = ext == "mp4",
+                        codecPriority = codecScore,
                         fps = f.optDouble("fps", 30.0),
                         tbr = f.optDouble("tbr", 0.0),
                         estimatedBytes = combinedBytes
@@ -725,7 +752,7 @@ class YtDlpEngine(
             val streams = candidatesByBucket.getValue(bucket)
             val best = streams.maxWithOrNull(
                 compareBy<CandidateVideoStream>(
-                    { it.isMp4Container },
+                    { it.codecPriority },
                     { it.hasAudio && bucket <= 480 },
                     { it.fps >= 50.0 },
                     { it.estimatedBytes > 0L },
