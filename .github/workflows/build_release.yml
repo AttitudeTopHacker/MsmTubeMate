@@ -57,14 +57,17 @@ jobs:
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_PATH" --clobber
           else
+            printf '%s\n' \
+              "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**)." \
+              "" \
+              "### What's Included" \
+              "- **In-App YouTube Browser + Floating Download FAB** (Videos, Shorts, Playlists)" \
+              "- **Fixed YouTube Copy-Paste & Clipboard Detection** + **Instant Paste Button**" \
+              "- **System Share Sheet Popup** with clear **Video (MP4)** & **Audio (MP3/M4A)** sections" \
+              "- **Automatic yt-dlp Engine Update + Fast oEmbed Metadata Fallback**" \
+              "- **Snaptube-Style Download Settings & Download Items Manager**" \
+              > /tmp/release_notes.txt
             gh release create "$TAG_NAME" "$APK_PATH" \
               --title "Msm TubeMate $TAG_NAME (arm64-v8a Android)" \
-              --notes "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).
-
-### What's Included
-- **In-App YouTube Browser + Floating Download FAB** (Videos, Shorts, Playlists)
-- **Fixed YouTube Copy-Paste & Clipboard Detection** + **Instant Paste Button**
-- **System Share Sheet Popup** with clear **Video (MP4)** & **Audio (MP3/M4A)** sections
-- **Automatic yt-dlp Engine Update + Fast oEmbed Metadata Fallback**
-- **Snaptube-Style Download Settings & Download Items Manager**"
+              --notes-file /tmp/release_notes.txt
           fi
