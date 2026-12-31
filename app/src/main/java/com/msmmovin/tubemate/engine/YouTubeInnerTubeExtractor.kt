@@ -437,53 +437,66 @@ object YouTubeInnerTubeExtractor {
         )
     }
 
-    fun extractPlaylist(playlistId: String): MediaExtractionResult? {
-        val playlistUrl = UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
-        val initialData = runCatching { fetchWebInitialData(playlistUrl) }.getOrNull()
-            ?: runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
-            ?: return null
+    fun extractPlaylist(
+        playlistId: String,
+        seedVideoId: String? = null
+    ): MediaExtractionResult? {
+        val isMix = playlistId.startsWith("RD", ignoreCase = true) ||
+            playlistId.startsWith("UL", ignoreCase = true)
+        val playlistUrl = if (seedVideoId != null) {
+            "https://www.youtube.com/watch?v=$seedVideoId&list=$playlistId"
+        } else {
+            UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
+        }
 
-        val renderers = mutableListOf<JSONObject>()
-        collectObjectsByKey(initialData, "playlistVideoRenderer", renderers)
-        if (renderers.isEmpty()) return null
+        val entries = mutableListOf<PlaylistEntryItem>()
+        var playlistTitle: String? = null
+        var owner = "YouTube"
 
-        val seenIds = mutableSetOf<String>()
-        val entries = buildList {
-            for (renderer in renderers) {
-                if (size >= 50) break
-                val vid = renderer.optString("videoId")
-                if (vid.isBlank() || !seenIds.add(vid)) continue
-                val title = readTextFromNode(renderer.optJSONObject("title")).ifBlank { "Track ${size + 1}" }
-                val duration = renderer.optString("lengthSeconds", "").toLongOrNull()
-                    ?: parseClockDuration(readTextFromNode(renderer.optJSONObject("lengthText")))
-                val thumb = extractLastThumbUrl(renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
-                    .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
-                add(
-                    PlaylistEntryItem(
-                        index = size + 1,
-                        title = title,
-                        url = UrlAndFileUtils.buildYouTubeWatchUrl(vid),
-                        durationSeconds = duration,
-                        thumbnailUrl = thumb
-                    )
-                )
+        // 1. Standard / Album / Channel playlists: /playlist?list=PL... or VL... browse
+        if (!isMix) {
+            val stdData = runCatching { fetchWebInitialData(UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)) }.getOrNull()
+                ?: runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
+            if (stdData != null) {
+                parseStandardPlaylistEntries(stdData, entries)
+                val headerList = mutableListOf<JSONObject>()
+                collectObjectsByKey(stdData, "playlistHeaderRenderer", headerList)
+                playlistTitle = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("title")) }?.ifBlank { null }
+                    ?: stdData.optJSONObject("metadata")?.optJSONObject("playlistMetadataRenderer")?.optString("title")?.ifBlank { null }
+                owner = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("ownerText")) }?.ifBlank { null } ?: "YouTube"
             }
         }
+
+        // 2. Mix / Radio / Watch-panel playlists (RD..., RDMM..., RDCLAK...) or fallback via /youtubei/v1/next
+        if (entries.isEmpty()) {
+            val inferredSeed = seedVideoId ?: inferSeedVideoIdFromMix(playlistId)
+            val nextData = runCatching { fetchNextPlaylistData(playlistId, inferredSeed) }.getOrNull()
+                ?: inferredSeed?.let { vid ->
+                    runCatching { fetchWebInitialData("https://www.youtube.com/watch?v=$vid&list=$playlistId") }.getOrNull()
+                }
+            if (nextData != null) {
+                parsePanelPlaylistEntries(nextData, entries)
+                val panels = mutableListOf<JSONObject>()
+                collectObjectsByKey(nextData, "playlistPanelRenderer", panels)
+                val panelTitle = panels.firstOrNull()?.optString("title")?.ifBlank { null }
+                    ?: panels.firstOrNull()?.let { readTextFromNode(it.optJSONObject("titleText")) }?.ifBlank { null }
+                if (!panelTitle.isNullOrBlank()) {
+                    playlistTitle = panelTitle
+                }
+                val ownerText = panels.firstOrNull()?.let { readTextFromNode(it.optJSONObject("longBylineText")) }?.ifBlank { null }
+                if (!ownerText.isNullOrBlank()) {
+                    owner = ownerText
+                }
+            }
+        }
+
         if (entries.isEmpty()) return null
 
-        val headerList = mutableListOf<JSONObject>()
-        collectObjectsByKey(initialData, "playlistHeaderRenderer", headerList)
-        val title = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("title")) }
-            ?.ifBlank { null }
-            ?: initialData.optJSONObject("metadata")
-                ?.optJSONObject("playlistMetadataRenderer")
-                ?.optString("title")
-                ?.ifBlank { null }
-            ?: "YouTube Playlist (${entries.size} videos)"
-
-        val owner = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("ownerText")) }
-            ?.ifBlank { null }
-            ?: "YouTube"
+        val resolvedTitle = playlistTitle ?: if (isMix) {
+            "YouTube Mix (${entries.size} tracks)"
+        } else {
+            "YouTube Playlist (${entries.size} videos)"
+        }
 
         val batchVideoFormats = listOf(
             MediaFormatOption(
@@ -525,7 +538,7 @@ object YouTubeInnerTubeExtractor {
         )
 
         return MediaExtractionResult(
-            title = title,
+            title = resolvedTitle,
             uploader = owner,
             durationSeconds = 0L,
             thumbnailUrl = entries.firstOrNull()?.thumbnailUrl.orEmpty(),
@@ -536,6 +549,95 @@ object YouTubeInnerTubeExtractor {
             audioFormats = buildAudioFormatsWithDirect(0L, null, PLAYER_CLIENTS.first().userAgent),
             videoFormats = batchVideoFormats
         )
+    }
+
+    private fun inferSeedVideoIdFromMix(playlistId: String): String? {
+        return when {
+            playlistId.startsWith("RDAMVM") && playlistId.length >= 17 -> playlistId.substring(6, 17)
+            playlistId.startsWith("RDMM") && playlistId.length >= 15 -> playlistId.substring(4, 15)
+            playlistId.startsWith("RD") && !playlistId.startsWith("RDCLAK") && playlistId.length == 13 ->
+                playlistId.substring(2, 13)
+            else -> null
+        }
+    }
+
+    private fun parseStandardPlaylistEntries(initialData: JSONObject, out: MutableList<PlaylistEntryItem>) {
+        val renderers = mutableListOf<JSONObject>()
+        collectObjectsByKey(initialData, "playlistVideoRenderer", renderers)
+        val seenIds = mutableSetOf<String>()
+        for (renderer in renderers) {
+            if (out.size >= 50) break
+            val vid = renderer.optString("videoId")
+            if (vid.isBlank() || !seenIds.add(vid)) continue
+            val title = readTextFromNode(renderer.optJSONObject("title")).ifBlank { "Track ${out.size + 1}" }
+            val duration = renderer.optString("lengthSeconds", "").toLongOrNull()
+                ?: parseClockDuration(readTextFromNode(renderer.optJSONObject("lengthText")))
+            val thumb = extractLastThumbUrl(renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+                .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+            out.add(
+                PlaylistEntryItem(
+                    index = out.size + 1,
+                    title = title,
+                    url = UrlAndFileUtils.buildYouTubeWatchUrl(vid),
+                    durationSeconds = duration,
+                    thumbnailUrl = thumb
+                )
+            )
+        }
+    }
+
+    private fun parsePanelPlaylistEntries(nextData: JSONObject, out: MutableList<PlaylistEntryItem>) {
+        val renderers = mutableListOf<JSONObject>()
+        collectObjectsByKey(nextData, "playlistPanelVideoRenderer", renderers)
+        val seenIds = mutableSetOf<String>()
+        for (renderer in renderers) {
+            if (out.size >= 50) break
+            val vid = renderer.optString("videoId")
+            if (vid.isBlank() || !seenIds.add(vid)) continue
+            val title = readTextFromNode(renderer.optJSONObject("title")).ifBlank { "Track ${out.size + 1}" }
+            val duration = parseClockDuration(readTextFromNode(renderer.optJSONObject("lengthText")))
+            val thumb = extractLastThumbUrl(renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+                .ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+            out.add(
+                PlaylistEntryItem(
+                    index = out.size + 1,
+                    title = title,
+                    url = UrlAndFileUtils.buildYouTubeWatchUrl(vid),
+                    durationSeconds = duration,
+                    thumbnailUrl = thumb
+                )
+            )
+        }
+    }
+
+    private fun fetchNextPlaylistData(playlistId: String, seedVideoId: String?): JSONObject? {
+        val payload = JSONObject().apply {
+            put("playlistId", playlistId)
+            if (!seedVideoId.isNullOrBlank()) {
+                put("videoId", seedVideoId)
+            }
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20260101.00.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    }
+                )
+            )
+        }.toString()
+        val body = httpPostJson(
+            url = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+            jsonBody = payload,
+            headers = mapOf(
+                "User-Agent" to DESKTOP_UA,
+                "Origin" to "https://www.youtube.com"
+            )
+        ) ?: return null
+        return JSONObject(body)
     }
 
     fun searchVideos(query: String, limit: Int = 15): List<SearchResultItem>? {

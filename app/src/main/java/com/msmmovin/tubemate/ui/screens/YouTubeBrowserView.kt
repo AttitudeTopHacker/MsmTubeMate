@@ -379,10 +379,7 @@ fun InAppSiteBrowserWindow(
                                 .background(GlassPalette.ModalSurface.copy(alpha = 0.94f))
                                 .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.7f), CircleShape)
                                 .clickable {
-                                    onExtractVideoOrPlaylist(
-                                        UrlAndFileUtils.buildYouTubePlaylistUrl(listId),
-                                        true
-                                    )
+                                    onExtractVideoOrPlaylist(currentUrl, true)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically

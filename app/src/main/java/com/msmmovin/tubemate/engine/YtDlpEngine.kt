@@ -192,19 +192,21 @@ class YtDlpEngine(
             (platform == PlatformType.YOUTUBE && UrlAndFileUtils.isPureYouTubePlaylistUrl(extractedUrl))
 
         val targetUrl = when {
+            isPlaylistTarget && playlistId != null && videoId != null && playlistId.startsWith("RD", ignoreCase = true) ->
+                "https://www.youtube.com/watch?v=$videoId&list=$playlistId"
             isPlaylistTarget && playlistId != null -> UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
             videoId != null -> UrlAndFileUtils.buildYouTubeWatchUrl(videoId)
             else -> extractedUrl
         }
 
         val associatedPlaylistUrl = if (!isPlaylistTarget && playlistId != null && videoId != null) {
-            UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)
+            "https://www.youtube.com/watch?v=$videoId&list=$playlistId"
         } else null
 
         // Primary for YouTube: Pure Kotlin InnerTube & Web JSON (<0.5s, immune to Python/JS issues)
         if (platform == PlatformType.YOUTUBE) {
             if (isPlaylistTarget && playlistId != null) {
-                val directPlaylist = YouTubeInnerTubeExtractor.extractPlaylist(playlistId)
+                val directPlaylist = YouTubeInnerTubeExtractor.extractPlaylist(playlistId, seedVideoId = videoId)
                 if (directPlaylist != null) {
                     return@withContext Result.success(directPlaylist)
                 }
@@ -280,6 +282,7 @@ class YtDlpEngine(
             addOption("--dump-single-json")
             applyCommonOptions(this, enableRemoteEjs = enableRemoteEjs, playerClientArgs = playerClientArgs)
             if (isPlaylistTarget) {
+                addOption("--yes-playlist")
                 addOption("--flat-playlist")
                 addOption("--playlist-items", "1-50")
             } else {

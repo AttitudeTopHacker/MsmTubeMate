@@ -78,8 +78,9 @@ class DownloadCoordinator(
         format: MediaFormatOption,
         platform: PlatformType
     ) {
-        entries.forEach { entry ->
-            val task = DownloadItem(
+        if (entries.isEmpty()) return
+        val tasks = entries.map { entry ->
+            DownloadItem(
                 id = UUID.randomUUID().toString(),
                 title = entry.title,
                 sourceUrl = entry.url,
@@ -89,20 +90,27 @@ class DownloadCoordinator(
                 thumbnailUrl = entry.thumbnailUrl,
                 isAudio = format.category == MediaCategory.AUDIO,
                 status = DownloadStatus.QUEUED,
-                statusDetail = "Playlist batch queued..."
+                statusDetail = "Playlist queued (#${entry.index})..."
             )
-            addAndStartTask(task, format)
+        }
+        _downloads.update { tasks + it }
+        startForegroundServiceIfNeeded()
+        tasks.forEach { task ->
+            launchWorker(task.id, format)
         }
     }
 
     private fun addAndStartTask(task: DownloadItem, format: MediaFormatOption) {
         _downloads.update { listOf(task) + it }
         startForegroundServiceIfNeeded()
+        launchWorker(task.id, format)
+    }
 
+    private fun launchWorker(taskId: String, format: MediaFormatOption) {
         scope.launch {
             while (true) {
                 val settings = storageManager.getSettingsSnapshot()
-                val currentTask = _downloads.value.firstOrNull { it.id == task.id } ?: return@launch
+                val currentTask = _downloads.value.firstOrNull { it.id == taskId } ?: return@launch
                 if (currentTask.status == DownloadStatus.CANCELED) return@launch
 
                 val currentRunning = activeRunningCount.get()
@@ -110,7 +118,7 @@ class DownloadCoordinator(
                     activeRunningCount.compareAndSet(currentRunning, currentRunning + 1)
                 ) {
                     try {
-                        runTask(task.id, format, settings.wifiOnly, settings.fastFragmentDownload)
+                        runTask(taskId, format, settings.wifiOnly, settings.fastFragmentDownload)
                     } finally {
                         activeRunningCount.decrementAndGet()
                     }
