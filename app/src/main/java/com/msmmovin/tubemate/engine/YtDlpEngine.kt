@@ -176,7 +176,8 @@ class YtDlpEngine(
 
     suspend fun extractMedia(
         rawInput: String,
-        forcePlaylist: Boolean = false
+        forcePlaylist: Boolean = false,
+        onStatus: ((String) -> Unit)? = null
     ): Result<MediaExtractionResult> = withContext(Dispatchers.IO) {
         val extractedUrl = UrlAndFileUtils.extractFirstUrl(rawInput) ?: rawInput.trim()
         val platform = PlatformType.detect(extractedUrl)
@@ -206,7 +207,12 @@ class YtDlpEngine(
         // Primary for YouTube: Pure Kotlin InnerTube & Web JSON (<0.5s, immune to Python/JS issues)
         if (platform == PlatformType.YOUTUBE) {
             if (isPlaylistTarget && playlistId != null) {
-                val directPlaylist = YouTubeInnerTubeExtractor.extractPlaylist(playlistId, seedVideoId = videoId)
+                onStatus?.invoke("Loading playlist tracks...")
+                val directPlaylist = YouTubeInnerTubeExtractor.extractPlaylist(
+                    playlistId = playlistId,
+                    seedVideoId = videoId,
+                    onProgress = onStatus
+                )
                 if (directPlaylist != null) {
                     return@withContext Result.success(directPlaylist)
                 }
@@ -284,7 +290,7 @@ class YtDlpEngine(
             if (isPlaylistTarget) {
                 addOption("--yes-playlist")
                 addOption("--flat-playlist")
-                addOption("--playlist-items", "1-50")
+                addOption("--playlist-items", "1-2000")
             } else {
                 addOption("--no-playlist")
             }

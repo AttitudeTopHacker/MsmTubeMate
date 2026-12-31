@@ -93,7 +93,9 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val searchHistory by viewModel.searchHistory.collectAsState()
     val savedSites by viewModel.savedSites.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
+    val isQueuePaused by viewModel.isQueuePaused.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
+    val extractionStatus by viewModel.extractionStatus.collectAsState()
     val extractionResult by viewModel.extractionResult.collectAsState()
     val extractionError by viewModel.extractionError.collectAsState()
     val engineVersion by viewModel.engineVersion.collectAsState()
@@ -141,10 +143,14 @@ fun MainShellScreen(viewModel: MainViewModel) {
 
                     1 -> DownloadsScreen(
                         downloads = downloads,
+                        isQueuePaused = isQueuePaused,
+                        onToggleQueuePause = viewModel.downloadCoordinator::toggleQueuePaused,
                         onCancel = viewModel.downloadCoordinator::cancelTask,
                         onRetry = viewModel.downloadCoordinator::retryTask,
                         onDelete = viewModel.downloadCoordinator::deleteTaskRecord,
                         onClearFailed = viewModel.downloadCoordinator::clearFailedAndCanceled,
+                        onRetryAllFailed = viewModel.downloadCoordinator::retryAllFailed,
+                        onCancelAllPending = viewModel.downloadCoordinator::cancelAllPending,
                         onOpenDownloadSettings = { showDownloadSettings = true }
                     )
 
@@ -211,7 +217,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Fetching Video & Audio Formats...",
+                                text = extractionStatus,
                                 color = GlassPalette.TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp

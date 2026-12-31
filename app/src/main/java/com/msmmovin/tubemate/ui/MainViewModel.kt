@@ -31,6 +31,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val statusRepository = app.statusRepository
 
     val downloads: StateFlow<List<DownloadItem>> = downloadCoordinator.downloads
+    val isQueuePaused: StateFlow<Boolean> = downloadCoordinator.isQueuePaused
 
     val searchHistory: StateFlow<List<String>> = storageManager.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -70,6 +71,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _extractionError = MutableStateFlow<String?>(null)
     val extractionError: StateFlow<String?> = _extractionError.asStateFlow()
+
+    private val _extractionStatus = MutableStateFlow("Fetching Video & Audio Formats...")
+    val extractionStatus: StateFlow<String> = _extractionStatus.asStateFlow()
 
     private var lastFailedUrl: String? = null
     private var lastFailedPlaylistFlag: Boolean = false
@@ -164,11 +168,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _clipboardUrl.value = null
             _extractionError.value = null
+            _extractionStatus.value = if (forcePlaylist) {
+                "Loading playlist tracks..."
+            } else {
+                "Fetching Video & Audio Formats..."
+            }
             lastIgnoredClipboardUrl = url
             lastFailedUrl = url
             lastFailedPlaylistFlag = forcePlaylist
             _isExtracting.value = true
-            val res = ytDlpEngine.extractMedia(url, forcePlaylist = forcePlaylist)
+            val res = ytDlpEngine.extractMedia(
+                rawInput = url,
+                forcePlaylist = forcePlaylist,
+                onStatus = { status -> _extractionStatus.value = status }
+            )
             _isExtracting.value = false
             res.fold(
                 onSuccess = { result ->
@@ -213,7 +226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         downloadCoordinator.enqueuePlaylistBatch(entries, format, extraction.platform)
         _extractionResult.value = null
-        Toast.makeText(app, "Queued ${entries.size} tracks", Toast.LENGTH_SHORT).show()
+        Toast.makeText(app, "Queued ${entries.size} tracks in series", Toast.LENGTH_SHORT).show()
     }
 
     fun clearSearchHistory() {
@@ -245,6 +258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDownloadSettings(transform: (DownloadSettings) -> DownloadSettings) {
         viewModelScope.launch {
             storageManager.updateDownloadSettings(transform)
+            downloadCoordinator.notifySettingsChanged()
         }
     }
 

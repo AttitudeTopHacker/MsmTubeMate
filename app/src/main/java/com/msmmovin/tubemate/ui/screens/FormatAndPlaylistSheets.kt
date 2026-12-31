@@ -21,14 +21,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -49,8 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -428,6 +435,7 @@ fun PlaylistPickerContent(
     onDownloadSelected: (List<PlaylistEntryItem>, MediaFormatOption) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val totalCount = extraction.playlistEntries.size
     val selectedState = remember(extraction) {
         mutableStateMapOf<Int, Boolean>().apply {
             extraction.playlistEntries.forEach { put(it.index, true) }
@@ -440,9 +448,33 @@ fun PlaylistPickerContent(
     var selectedPreset by remember(presets) {
         mutableStateOf(presets.firstOrNull() ?: extraction.videoFormats.first())
     }
+    var filterQuery by remember(extraction) { mutableStateOf("") }
+    var rangeFromText by remember(extraction) { mutableStateOf("1") }
+    var rangeToText by remember(extraction) { mutableStateOf(totalCount.toString()) }
+
+    val filteredEntries = remember(extraction.playlistEntries, filterQuery) {
+        val q = filterQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            extraction.playlistEntries
+        } else {
+            extraction.playlistEntries.filter {
+                it.title.lowercase().contains(q) || it.index.toString().contains(q)
+            }
+        }
+    }
 
     val selectedItems = extraction.playlistEntries.filter { selectedState[it.index] == true }
-    val allSelected = selectedItems.size == extraction.playlistEntries.size && extraction.playlistEntries.isNotEmpty()
+    val allSelected = selectedItems.size == totalCount && totalCount > 0
+
+    fun applySelectionRange(fromIdx: Int, toIdx: Int) {
+        val lo = minOf(fromIdx, toIdx).coerceIn(1, maxOf(1, totalCount))
+        val hi = maxOf(fromIdx, toIdx).coerceIn(1, maxOf(1, totalCount))
+        rangeFromText = lo.toString()
+        rangeToText = hi.toString()
+        extraction.playlistEntries.forEach { entry ->
+            selectedState[entry.index] = entry.index in lo..hi
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -475,7 +507,7 @@ fun PlaylistPickerContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${extraction.playlistEntries.size} tracks detected",
+                        text = "$totalCount tracks • Strict series queue (#1 -> #$totalCount)",
                         fontSize = 12.sp,
                         color = GlassPalette.TextSecondary
                     )
@@ -515,7 +547,154 @@ fun PlaylistPickerContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        // Large playlist helpers: Quick Range Selector (for 50..1000+ playlists) & Search Filter
+        if (totalCount > 15) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassChip(
+                    label = "All ($totalCount)",
+                    selected = allSelected,
+                    onClick = { applySelectionRange(1, totalCount) }
+                )
+                listOf(100, 250, 500, 1000).forEach { cap ->
+                    if (totalCount > cap) {
+                        GlassChip(
+                            label = "1–$cap",
+                            selected = selectedItems.size == cap &&
+                                selectedItems.firstOrNull()?.index == 1 &&
+                                selectedItems.lastOrNull()?.index == cap,
+                            onClick = { applySelectionRange(1, cap) }
+                        )
+                    }
+                }
+                GlassChip(
+                    label = "Clear All",
+                    selected = selectedItems.isEmpty(),
+                    onClick = {
+                        extraction.playlistEntries.forEach { selectedState[it.index] = false }
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("From #", fontSize = 11.sp, color = GlassPalette.TextMuted)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    BasicTextField(
+                        value = rangeFromText,
+                        onValueChange = { v -> rangeFromText = v.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(color = GlassPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("To #", fontSize = 11.sp, color = GlassPalette.TextMuted)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    BasicTextField(
+                        value = rangeToText,
+                        onValueChange = { v -> rangeToText = v.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(color = GlassPalette.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                        cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f))
+                        .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .clickable {
+                            val from = rangeFromText.toIntOrNull() ?: 1
+                            val to = rangeToText.toIntOrNull() ?: totalCount
+                            applySelectionRange(from, to)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Range", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GlassPalette.ElectricCyan)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = GlassPalette.TextMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (filterQuery.isEmpty()) {
+                        Text(
+                            text = "Filter playlist by # or title...",
+                            fontSize = 11.sp,
+                            color = GlassPalette.TextMuted
+                        )
+                    }
+                    BasicTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = GlassPalette.TextPrimary, fontSize = 12.sp),
+                        cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (filterQuery.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Clear,
+                        contentDescription = "Clear",
+                        tint = GlassPalette.TextSecondary,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable { filterQuery = "" }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier
@@ -526,7 +705,7 @@ fun PlaylistPickerContent(
                     val next = !allSelected
                     extraction.playlistEntries.forEach { selectedState[it.index] = next }
                 }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -540,7 +719,7 @@ fun PlaylistPickerContent(
                 )
             )
             Text(
-                text = "Select All (${selectedItems.size}/${extraction.playlistEntries.size})",
+                text = "Select All (${selectedItems.size}/$totalCount)",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = GlassPalette.TextPrimary
@@ -552,10 +731,10 @@ fun PlaylistPickerContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 280.dp),
+                .heightIn(max = 240.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(extraction.playlistEntries, key = { it.index }) { entry ->
+            items(filteredEntries, key = { it.index }) { entry ->
                 val checked = selectedState[entry.index] == true
                 Row(
                     modifier = Modifier
@@ -576,7 +755,7 @@ fun PlaylistPickerContent(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${entry.index}. ${entry.title}",
+                            text = "#${entry.index}  ${entry.title}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = GlassPalette.TextPrimary,
@@ -610,7 +789,7 @@ fun PlaylistPickerContent(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Download (${selectedItems.size}) • ${selectedPreset.label}",
+                text = "Queue ${selectedItems.size} Tracks in Series • ${selectedPreset.label}",
                 color = GlassPalette.DeepMidnight,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp

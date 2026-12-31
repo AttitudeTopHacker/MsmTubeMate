@@ -62,12 +62,19 @@ class DownloadForegroundService : Service() {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 } else {
-                    val primary = active.first()
+                    val primary = active
+                        .sortedBy { it.sequenceOrder }
+                        .firstOrNull {
+                            it.status == DownloadStatus.DOWNLOADING ||
+                                it.status == DownloadStatus.MERGING ||
+                                it.status == DownloadStatus.EXTRACTING
+                        } ?: active.sortedBy { it.sequenceOrder }.first()
                     val pct = (primary.progress * 100).toInt().coerceIn(0, 100)
+                    val seriesPrefix = if (primary.playlistIndex > 0) "#${primary.playlistIndex} • " else ""
                     val subtitle = when {
-                        active.size > 1 -> "${primary.status.label} ($pct%) • ${active.size} active"
-                        primary.etaSeconds > 0 -> "${primary.status.label} $pct% • ETA ${primary.etaSeconds}s"
-                        else -> "${primary.status.label} $pct%"
+                        active.size > 1 -> "$seriesPrefix${primary.status.label} ($pct%) • ${active.size} in queue"
+                        primary.etaSeconds > 0 -> "$seriesPrefix${primary.status.label} $pct% • ETA ${primary.etaSeconds}s"
+                        else -> "$seriesPrefix${primary.status.label} $pct%"
                     }
                     val notification = buildNotification(
                         title = primary.title,

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,11 +32,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,10 +75,14 @@ import java.io.File
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadItem>,
+    isQueuePaused: Boolean,
+    onToggleQueuePause: () -> Unit,
     onCancel: (String) -> Unit,
     onRetry: (DownloadItem) -> Unit,
     onDelete: (DownloadItem) -> Unit,
     onClearFailed: () -> Unit,
+    onRetryAllFailed: () -> Unit,
+    onCancelAllPending: () -> Unit,
     onOpenDownloadSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -85,6 +92,7 @@ fun DownloadsScreen(
     var itemSearchQuery by remember { mutableStateOf("") }
     var playingItem by remember { mutableStateOf<DownloadItem?>(null) }
 
+    // Strict series order: active downloading first -> waiting queue in sequenceOrder -> failed/canceled
     val activeItems = remember(downloads) {
         downloads.filter {
             it.status == DownloadStatus.QUEUED ||
@@ -93,7 +101,36 @@ fun DownloadsScreen(
                 it.status == DownloadStatus.MERGING ||
                 it.status == DownloadStatus.FAILED ||
                 it.status == DownloadStatus.CANCELED
+        }.sortedWith(
+            compareBy<DownloadItem>(
+                {
+                    when (it.status) {
+                        DownloadStatus.DOWNLOADING,
+                        DownloadStatus.MERGING,
+                        DownloadStatus.EXTRACTING -> 0
+                        DownloadStatus.QUEUED -> 1
+                        DownloadStatus.FAILED,
+                        DownloadStatus.CANCELED -> 2
+                        else -> 3
+                    }
+                },
+                { it.sequenceOrder }
+            )
+        )
+    }
+
+    val downloadingCount = remember(activeItems) {
+        activeItems.count {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.EXTRACTING ||
+                it.status == DownloadStatus.MERGING
         }
+    }
+    val queuedCount = remember(activeItems) {
+        activeItems.count { it.status == DownloadStatus.QUEUED }
+    }
+    val failedCount = remember(activeItems) {
+        activeItems.count { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELED }
     }
 
     val allCompleted = remember(downloads) {
@@ -114,6 +151,7 @@ fun DownloadsScreen(
             }
             .let { filtered ->
                 when (sortMode) {
+                    "Series" -> filtered.sortedBy { it.sequenceOrder }
                     "Size" -> filtered.sortedByDescending { it.fileSizeBytes }
                     "Name" -> filtered.sortedBy { it.title.lowercase() }
                     else -> filtered.sortedByDescending { it.createdAtMillis }
@@ -182,7 +220,7 @@ fun DownloadsScreen(
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 SegmentPill(
-                    title = "Downloading (${activeItems.size})",
+                    title = "Queue (${activeItems.size})",
                     selected = effectiveActive,
                     onClick = { showActiveTab = true },
                     modifier = Modifier.weight(1f)
@@ -196,33 +234,132 @@ fun DownloadsScreen(
             }
         }
 
-        if (effectiveActive && activeItems.any { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELED }) {
+        // Queue Control Bar (Strict Series Progress + Pause/Resume + Retry/Clear Failed + Stop Queue)
+        if (effectiveActive && activeItems.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                cornerRadius = 14.dp,
+                fillAlpha = 0.07f,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onClearFailed() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = null,
-                        tint = GlassPalette.CoralAccent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Clear Failed",
+                        text = buildString {
+                            append("Downloading: $downloadingCount • Waiting in series: $queuedCount")
+                            if (failedCount > 0) append(" • Failed/Canceled: $failedCount")
+                            if (isQueuePaused) append(" (PAUSED)")
+                        },
                         fontSize = 11.sp,
-                        color = GlassPalette.CoralAccent,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isQueuePaused) GlassPalette.CoralAccent else GlassPalette.ElectricCyan
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (queuedCount > 0 || downloadingCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GlassPalette.ElectricCyan.copy(alpha = 0.16f))
+                                    .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .clickable { onToggleQueuePause() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isQueuePaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                    contentDescription = null,
+                                    tint = GlassPalette.ElectricCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isQueuePaused) "Resume Queue" else "Pause Queue",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.ElectricCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (queuedCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable { onCancelAllPending() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = null,
+                                    tint = GlassPalette.TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Stop Pending",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.TextSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (failedCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GlassPalette.ElectricCyan.copy(alpha = 0.14f))
+                                    .clickable { onRetryAllFailed() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = GlassPalette.ElectricCyan,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Retry Failed ($failedCount)",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.ElectricCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable { onClearFailed() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = GlassPalette.CoralAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Clear Failed",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.CoralAccent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -243,7 +380,7 @@ fun DownloadsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
-                listOf("Newest", "Size", "Name").forEach { s ->
+                listOf("Newest", "Series", "Size", "Name").forEach { s ->
                     GlassChip(
                         label = "Sort: $s",
                         selected = sortMode == s,
@@ -302,7 +439,7 @@ fun DownloadsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         val listToDisplay = if (effectiveActive) activeItems else completedItems
         if (listToDisplay.isEmpty()) {
@@ -328,14 +465,14 @@ fun DownloadsScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = if (effectiveActive) "No active downloads" else "No matching offline items",
+                            text = if (effectiveActive) "Queue is empty" else "No matching offline items",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = GlassPalette.TextPrimary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Browse YouTube tab, paste a link, or share from YouTube to download Video or MP3.",
+                            text = "Browse YouTube tab, paste a link, or pick a playlist (up to 1000+ videos) to queue in strict series!",
                             fontSize = 12.sp,
                             color = GlassPalette.TextSecondary
                         )
@@ -428,10 +565,24 @@ private fun ActiveDownloadCard(
     onDelete: () -> Unit
 ) {
     val isFailedOrCanceled = item.status == DownloadStatus.FAILED || item.status == DownloadStatus.CANCELED
+    val isDownloadingNow = item.status == DownloadStatus.DOWNLOADING ||
+        item.status == DownloadStatus.EXTRACTING ||
+        item.status == DownloadStatus.MERGING
+    val seriesLabel = when {
+        item.playlistIndex > 0 && item.playlistTotal > 0 -> "#${item.playlistIndex}/${item.playlistTotal}"
+        item.playlistIndex > 0 -> "#${item.playlistIndex}"
+        item.sequenceOrder > 0L -> "Q#${item.sequenceOrder}"
+        else -> ""
+    }
+
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
-        borderAccent = if (item.status == DownloadStatus.FAILED) GlassPalette.CoralAccent else GlassPalette.ElectricCyan.copy(alpha = 0.45f),
+        borderAccent = when {
+            item.status == DownloadStatus.FAILED -> GlassPalette.CoralAccent
+            isDownloadingNow -> GlassPalette.ElectricCyan
+            else -> GlassPalette.ElectricCyan.copy(alpha = 0.28f)
+        },
         contentPadding = PaddingValues(12.dp)
     ) {
         Column {
@@ -456,6 +607,23 @@ private fun ActiveDownloadCard(
                             contentDescription = null,
                             tint = GlassPalette.ElectricCyan
                         )
+                    }
+                    if (seriesLabel.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(3.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.Black.copy(alpha = 0.78f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = seriesLabel,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlassPalette.ElectricCyan
+                            )
+                        }
                     }
                 }
 
@@ -483,6 +651,8 @@ private fun ActiveDownloadCard(
                                 if (item.etaSeconds > 0) append(" • ETA ${item.etaSeconds}s")
                             } else if (item.status == DownloadStatus.FAILED && item.statusDetail.isNotBlank()) {
                                 append(": ${item.statusDetail}")
+                            } else if (item.status == DownloadStatus.QUEUED && item.statusDetail.isNotBlank()) {
+                                append(" • ${item.statusDetail}")
                             }
                         },
                         fontSize = 11.sp,
@@ -506,7 +676,7 @@ private fun ActiveDownloadCard(
                 }
             }
 
-            if (!isFailedOrCanceled) {
+            if (isDownloadingNow) {
                 Spacer(modifier = Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { item.progress.coerceIn(0f, 1f) },
@@ -557,6 +727,23 @@ private fun CompletedDownloadCard(
                         tint = GlassPalette.ElectricCyan
                     )
                 }
+                if (item.playlistIndex > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "#${item.playlistIndex}",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.ElectricCyan
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -577,7 +764,7 @@ private fun CompletedDownloadCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.title,
+                    text = if (item.playlistIndex > 0) "#${item.playlistIndex} • ${item.title}" else item.title,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = GlassPalette.TextPrimary,

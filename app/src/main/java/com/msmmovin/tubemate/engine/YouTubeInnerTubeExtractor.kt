@@ -439,7 +439,9 @@ object YouTubeInnerTubeExtractor {
 
     fun extractPlaylist(
         playlistId: String,
-        seedVideoId: String? = null
+        seedVideoId: String? = null,
+        maxEntries: Int = 3000,
+        onProgress: ((String) -> Unit)? = null
     ): MediaExtractionResult? {
         val isMix = playlistId.startsWith("RD", ignoreCase = true) ||
             playlistId.startsWith("UL", ignoreCase = true)
@@ -450,32 +452,48 @@ object YouTubeInnerTubeExtractor {
         }
 
         val entries = mutableListOf<PlaylistEntryItem>()
+        val seenIds = mutableSetOf<String>()
         var playlistTitle: String? = null
         var owner = "YouTube"
 
-        // 1. Standard / Album / Channel playlists: /playlist?list=PL... or VL... browse
+        // 1. Standard / Album / Channel playlists with full continuation pagination (supports 1000+ videos!)
         if (!isMix) {
-            val stdData = runCatching { fetchWebInitialData(UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId)) }.getOrNull()
-                ?: runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
-            if (stdData != null) {
-                parseStandardPlaylistEntries(stdData, entries)
+            var pageData: JSONObject? = runCatching {
+                fetchWebInitialData(UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId))
+            }.getOrNull() ?: runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
+
+            if (pageData != null) {
                 val headerList = mutableListOf<JSONObject>()
-                collectObjectsByKey(stdData, "playlistHeaderRenderer", headerList)
+                collectObjectsByKey(pageData, "playlistHeaderRenderer", headerList)
                 playlistTitle = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("title")) }?.ifBlank { null }
-                    ?: stdData.optJSONObject("metadata")?.optJSONObject("playlistMetadataRenderer")?.optString("title")?.ifBlank { null }
+                    ?: pageData.optJSONObject("metadata")?.optJSONObject("playlistMetadataRenderer")?.optString("title")?.ifBlank { null }
                 owner = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("ownerText")) }?.ifBlank { null } ?: "YouTube"
+
+                var pageCount = 0
+                val seenTokens = mutableSetOf<String>()
+                while (pageData != null && entries.size < maxEntries && pageCount < 35) {
+                    val before = entries.size
+                    parseStandardPlaylistEntries(pageData, seenIds, maxEntries, entries)
+                    onProgress?.invoke("Loaded ${entries.size} tracks...")
+
+                    val nextToken = extractPlaylistContinuationToken(pageData)
+                    if (nextToken.isNullOrBlank() || !seenTokens.add(nextToken) || (pageCount > 0 && entries.size == before)) {
+                        break
+                    }
+                    pageData = runCatching { fetchBrowseContinuation(nextToken) }.getOrNull()
+                    pageCount++
+                }
             }
         }
 
-        // 2. Mix / Radio / Watch-panel playlists (RD..., RDMM..., RDCLAK...) or fallback via /youtubei/v1/next
+        // 2. Mix / Radio / Watch-panel playlists (RD..., RDMM..., RDCLAK...) via /youtubei/v1/next
         if (entries.isEmpty()) {
             val inferredSeed = seedVideoId ?: inferSeedVideoIdFromMix(playlistId)
-            val nextData = runCatching { fetchNextPlaylistData(playlistId, inferredSeed) }.getOrNull()
+            var nextData: JSONObject? = runCatching { fetchNextPlaylistData(playlistId, inferredSeed) }.getOrNull()
                 ?: inferredSeed?.let { vid ->
                     runCatching { fetchWebInitialData("https://www.youtube.com/watch?v=$vid&list=$playlistId") }.getOrNull()
                 }
             if (nextData != null) {
-                parsePanelPlaylistEntries(nextData, entries)
                 val panels = mutableListOf<JSONObject>()
                 collectObjectsByKey(nextData, "playlistPanelRenderer", panels)
                 val panelTitle = panels.firstOrNull()?.optString("title")?.ifBlank { null }
@@ -486,6 +504,21 @@ object YouTubeInnerTubeExtractor {
                 val ownerText = panels.firstOrNull()?.let { readTextFromNode(it.optJSONObject("longBylineText")) }?.ifBlank { null }
                 if (!ownerText.isNullOrBlank()) {
                     owner = ownerText
+                }
+
+                var pageCount = 0
+                val seenTokens = mutableSetOf<String>()
+                while (nextData != null && entries.size < maxEntries && pageCount < 25) {
+                    val before = entries.size
+                    parsePanelPlaylistEntries(nextData, seenIds, maxEntries, entries)
+                    onProgress?.invoke("Loaded ${entries.size} tracks...")
+
+                    val nextToken = extractPlaylistContinuationToken(nextData)
+                    if (nextToken.isNullOrBlank() || !seenTokens.add(nextToken) || (pageCount > 0 && entries.size == before)) {
+                        break
+                    }
+                    nextData = runCatching { fetchNextContinuation(nextToken) }.getOrNull()
+                    pageCount++
                 }
             }
         }
@@ -561,12 +594,16 @@ object YouTubeInnerTubeExtractor {
         }
     }
 
-    private fun parseStandardPlaylistEntries(initialData: JSONObject, out: MutableList<PlaylistEntryItem>) {
+    private fun parseStandardPlaylistEntries(
+        initialData: JSONObject,
+        seenIds: MutableSet<String>,
+        maxEntries: Int,
+        out: MutableList<PlaylistEntryItem>
+    ) {
         val renderers = mutableListOf<JSONObject>()
         collectObjectsByKey(initialData, "playlistVideoRenderer", renderers)
-        val seenIds = mutableSetOf<String>()
         for (renderer in renderers) {
-            if (out.size >= 50) break
+            if (out.size >= maxEntries) break
             val vid = renderer.optString("videoId")
             if (vid.isBlank() || !seenIds.add(vid)) continue
             val title = readTextFromNode(renderer.optJSONObject("title")).ifBlank { "Track ${out.size + 1}" }
@@ -586,12 +623,16 @@ object YouTubeInnerTubeExtractor {
         }
     }
 
-    private fun parsePanelPlaylistEntries(nextData: JSONObject, out: MutableList<PlaylistEntryItem>) {
+    private fun parsePanelPlaylistEntries(
+        nextData: JSONObject,
+        seenIds: MutableSet<String>,
+        maxEntries: Int,
+        out: MutableList<PlaylistEntryItem>
+    ) {
         val renderers = mutableListOf<JSONObject>()
         collectObjectsByKey(nextData, "playlistPanelVideoRenderer", renderers)
-        val seenIds = mutableSetOf<String>()
         for (renderer in renderers) {
-            if (out.size >= 50) break
+            if (out.size >= maxEntries) break
             val vid = renderer.optString("videoId")
             if (vid.isBlank() || !seenIds.add(vid)) continue
             val title = readTextFromNode(renderer.optJSONObject("title")).ifBlank { "Track ${out.size + 1}" }
@@ -608,6 +649,89 @@ object YouTubeInnerTubeExtractor {
                 )
             )
         }
+    }
+
+    private fun extractPlaylistContinuationToken(data: JSONObject): String? {
+        // Scope to playlistVideoListRenderer or appendContinuationItemsAction first so unrelated sidebars don't hijack pagination
+        val scopedRoots = mutableListOf<JSONObject>()
+        collectObjectsByKey(data, "playlistVideoListRenderer", scopedRoots)
+        collectObjectsByKey(data, "appendContinuationItemsAction", scopedRoots)
+        collectObjectsByKey(data, "playlistPanelRenderer", scopedRoots)
+
+        val candidates = if (scopedRoots.isNotEmpty()) scopedRoots else listOf(data)
+        for (root in candidates) {
+            val contItems = mutableListOf<JSONObject>()
+            collectObjectsByKey(root, "continuationItemRenderer", contItems)
+            for (item in contItems) {
+                val token = item.optJSONObject("continuationEndpoint")
+                    ?.optJSONObject("continuationCommand")
+                    ?.optString("token")
+                    ?.takeIf { it.isNotBlank() }
+                if (token != null) return token
+            }
+
+            val nextConts = mutableListOf<JSONObject>()
+            collectObjectsByKey(root, "nextContinuationData", nextConts)
+            for (nc in nextConts) {
+                val token = nc.optString("continuation").takeIf { it.isNotBlank() }
+                if (token != null) return token
+            }
+        }
+        return null
+    }
+
+    private fun fetchBrowseContinuation(token: String): JSONObject? {
+        val payload = JSONObject().apply {
+            put("continuation", token)
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20260101.00.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    }
+                )
+            )
+        }.toString()
+        val body = httpPostJson(
+            url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            jsonBody = payload,
+            headers = mapOf(
+                "User-Agent" to DESKTOP_UA,
+                "Origin" to "https://www.youtube.com"
+            )
+        ) ?: return null
+        return JSONObject(body)
+    }
+
+    private fun fetchNextContinuation(token: String): JSONObject? {
+        val payload = JSONObject().apply {
+            put("continuation", token)
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject().apply {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20260101.00.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    }
+                )
+            )
+        }.toString()
+        val body = httpPostJson(
+            url = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+            jsonBody = payload,
+            headers = mapOf(
+                "User-Agent" to DESKTOP_UA,
+                "Origin" to "https://www.youtube.com"
+            )
+        ) ?: return null
+        return JSONObject(body)
     }
 
     private fun fetchNextPlaylistData(playlistId: String, seedVideoId: String?): JSONObject? {

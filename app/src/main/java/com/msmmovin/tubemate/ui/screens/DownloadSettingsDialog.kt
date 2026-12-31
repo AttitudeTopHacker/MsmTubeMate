@@ -319,7 +319,7 @@ fun DownloadSettingsDialog(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(1, 2, 3).forEach { count ->
                                         GlassChip(
-                                            label = "$count Task${if (count > 1) "s" else ""}",
+                                            label = if (count == 1) "1 (Strict Series)" else "$count Tasks",
                                             selected = settings.maxConcurrentDownloads == count,
                                             onClick = {
                                                 onUpdateSettings { it.copy(maxConcurrentDownloads = count) }
@@ -327,6 +327,11 @@ fun DownloadSettingsDialog(
                                         )
                                     }
                                 }
+                                Text(
+                                    text = "Use 1 for strict one-by-one completion; 2–3 starts queued items in strict FIFO series order.",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.TextMuted
+                                )
                             }
                         }
                     }

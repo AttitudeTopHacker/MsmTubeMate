@@ -16,12 +16,15 @@ import com.msmmovin.tubemate.data.model.SavedSite
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "msm_tubemate_local_prefs")
 
 class LocalStorageManager(private val context: Context) {
+    private val downloadsSaveMutex = Mutex()
 
     companion object {
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history_json")
@@ -181,16 +184,21 @@ class LocalStorageManager(private val context: Context) {
         return downloadHistoryFlow.first()
     }
 
-    suspend fun saveDownloadRecords(items: List<DownloadItem>) {
-        val completedOrTerminal = items
-            .filter {
-                it.status == DownloadStatus.COMPLETED ||
-                    it.status == DownloadStatus.FAILED ||
-                    it.status == DownloadStatus.CANCELED
+    suspend fun saveDownloadRecords(items: List<DownloadItem>) = downloadsSaveMutex.withLock {
+        val persisted = items
+            .map { item ->
+                if (item.status == DownloadStatus.EXTRACTING ||
+                    item.status == DownloadStatus.DOWNLOADING ||
+                    item.status == DownloadStatus.MERGING
+                ) {
+                    item.copy(status = DownloadStatus.QUEUED, statusDetail = "Resuming in series...")
+                } else {
+                    item
+                }
             }
-            .take(200)
+            .take(2500)
         context.dataStore.edit { prefs ->
-            prefs[KEY_DOWNLOAD_HISTORY] = encodeDownloads(completedOrTerminal)
+            prefs[KEY_DOWNLOAD_HISTORY] = encodeDownloads(persisted)
         }
     }
 
@@ -285,6 +293,11 @@ class LocalStorageManager(private val context: Context) {
                     put("status", item.status.name)
                     put("fileSizeBytes", item.fileSizeBytes)
                     put("createdAtMillis", item.createdAtMillis)
+                    put("sequenceOrder", item.sequenceOrder)
+                    put("playlistIndex", item.playlistIndex)
+                    put("playlistTotal", item.playlistTotal)
+                    put("formatSelector", item.formatSelector)
+                    put("audioQualityArg", item.audioQualityArg)
                 }
             )
         }
@@ -299,8 +312,16 @@ class LocalStorageManager(private val context: Context) {
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
                     val statusName = obj.optString("status", DownloadStatus.COMPLETED.name)
-                    val parsedStatus = DownloadStatus.entries.firstOrNull { it.name == statusName }
+                    val rawStatus = DownloadStatus.entries.firstOrNull { it.name == statusName }
                         ?: DownloadStatus.COMPLETED
+                    val parsedStatus = if (rawStatus == DownloadStatus.EXTRACTING ||
+                        rawStatus == DownloadStatus.DOWNLOADING ||
+                        rawStatus == DownloadStatus.MERGING
+                    ) {
+                        DownloadStatus.QUEUED
+                    } else {
+                        rawStatus
+                    }
                     add(
                         DownloadItem(
                             id = obj.getString("id"),
@@ -314,8 +335,14 @@ class LocalStorageManager(private val context: Context) {
                             isAudio = obj.optBoolean("isAudio", false),
                             status = parsedStatus,
                             progress = if (parsedStatus == DownloadStatus.COMPLETED) 1f else 0f,
+                            statusDetail = if (parsedStatus == DownloadStatus.QUEUED) "Waiting in series..." else "",
                             fileSizeBytes = obj.optLong("fileSizeBytes", 0L),
-                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            sequenceOrder = obj.optLong("sequenceOrder", (i + 1).toLong()),
+                            playlistIndex = obj.optInt("playlistIndex", 0),
+                            playlistTotal = obj.optInt("playlistTotal", 0),
+                            formatSelector = obj.optString("formatSelector", ""),
+                            audioQualityArg = obj.optString("audioQualityArg", "")
                         )
                     )
                 }

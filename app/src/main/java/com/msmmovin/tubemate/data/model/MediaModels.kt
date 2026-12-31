@@ -108,7 +108,12 @@ data class DownloadItem(
     val etaSeconds: Long = -1L,
     val statusDetail: String = "",
     val fileSizeBytes: Long = 0L,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val sequenceOrder: Long = 0L,
+    val playlistIndex: Int = 0,
+    val playlistTotal: Int = 0,
+    val formatSelector: String = "",
+    val audioQualityArg: String = ""
 )
 
 data class DownloadSettings(
