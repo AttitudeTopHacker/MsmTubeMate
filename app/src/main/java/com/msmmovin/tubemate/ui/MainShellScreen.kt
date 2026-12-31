@@ -1,5 +1,10 @@
 package com.msmmovin.tubemate.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msmmovin.tubemate.data.model.DownloadStatus
+import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.ui.components.AmbientGlassBackground
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.screens.DownloadSettingsDialog
 import com.msmmovin.tubemate.ui.screens.DownloadsScreen
 import com.msmmovin.tubemate.ui.screens.ExploreScreen
 import com.msmmovin.tubemate.ui.screens.FormatSelectionBottomSheet
+import com.msmmovin.tubemate.ui.screens.InAppSiteBrowserWindow
 import com.msmmovin.tubemate.ui.screens.PlaylistBatchBottomSheet
 import com.msmmovin.tubemate.ui.screens.SplashScreen
 import com.msmmovin.tubemate.ui.screens.StatusSaverDialog
@@ -65,6 +72,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var activeBrowserSite by remember { mutableStateOf<SavedSite?>(null) }
     var showStatusSaver by remember { mutableStateOf(false) }
     var showDownloadSettings by remember { mutableStateOf(false) }
 
@@ -74,6 +82,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val isSearching by viewModel.isSearching.collectAsState()
     val searchError by viewModel.searchError.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
+    val savedSites by viewModel.savedSites.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
     val extractionResult by viewModel.extractionResult.collectAsState()
@@ -93,58 +102,86 @@ fun MainShellScreen(viewModel: MainViewModel) {
     }
 
     AmbientGlassBackground {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-        ) {
-            when (selectedTab) {
-                0 -> ExploreScreen(
-                    query = query,
-                    onQueryChange = viewModel::updateSearchQuery,
-                    clipboardUrl = clipboardUrl,
-                    onDismissClipboard = viewModel::dismissClipboardBanner,
-                    onSubmitQueryOrUrl = viewModel::submitQueryOrUrl,
-                    onExtractUrl = viewModel::extractUrl,
-                    searchResults = searchResults,
-                    isSearching = isSearching,
-                    searchError = searchError,
-                    searchHistory = searchHistory,
-                    onClearHistory = viewModel::clearSearchHistory,
-                    onOpenStatusSaver = { showStatusSaver = true }
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                when (selectedTab) {
+                    0 -> ExploreScreen(
+                        query = query,
+                        onQueryChange = viewModel::updateSearchQuery,
+                        clipboardUrl = clipboardUrl,
+                        onDismissClipboard = viewModel::dismissClipboardBanner,
+                        onSubmitQueryOrUrl = viewModel::submitQueryOrUrl,
+                        onExtractUrl = viewModel::extractUrl,
+                        searchResults = searchResults,
+                        isSearching = isSearching,
+                        searchError = searchError,
+                        searchHistory = searchHistory,
+                        onClearHistory = viewModel::clearSearchHistory,
+                        savedSites = savedSites,
+                        onOpenSiteBrowser = { site -> activeBrowserSite = site },
+                        onAddCustomSite = viewModel::addCustomSite,
+                        onRemoveCustomSite = viewModel::removeCustomSite,
+                        onOpenStatusSaver = { showStatusSaver = true }
+                    )
 
-                1 -> DownloadsScreen(
-                    downloads = downloads,
-                    onCancel = viewModel.downloadCoordinator::cancelTask,
-                    onRetry = viewModel.downloadCoordinator::retryTask,
-                    onDelete = viewModel.downloadCoordinator::deleteTaskRecord,
-                    onClearFailed = viewModel.downloadCoordinator::clearFailedAndCanceled,
-                    onOpenDownloadSettings = { showDownloadSettings = true }
-                )
+                    1 -> DownloadsScreen(
+                        downloads = downloads,
+                        onCancel = viewModel.downloadCoordinator::cancelTask,
+                        onRetry = viewModel.downloadCoordinator::retryTask,
+                        onDelete = viewModel.downloadCoordinator::deleteTaskRecord,
+                        onClearFailed = viewModel.downloadCoordinator::clearFailedAndCanceled,
+                        onOpenDownloadSettings = { showDownloadSettings = true }
+                    )
 
-                2 -> ToolsScreen(
-                    engineVersion = engineVersion,
-                    isUpdatingEngine = isUpdatingEngine,
-                    downloadSettings = downloadSettings,
-                    onOpenDownloadSettings = { showDownloadSettings = true },
-                    onOpenStatusSaver = { showStatusSaver = true },
-                    onUpdateEngine = viewModel::updateYtDlpEngine
+                    2 -> ToolsScreen(
+                        engineVersion = engineVersion,
+                        isUpdatingEngine = isUpdatingEngine,
+                        downloadSettings = downloadSettings,
+                        onOpenDownloadSettings = { showDownloadSettings = true },
+                        onOpenStatusSaver = { showStatusSaver = true },
+                        onUpdateEngine = viewModel::updateYtDlpEngine
+                    )
+                }
+
+                // Floating Pill Frosted Glass Bottom Navigation Dock
+                FloatingGlassNavDock(
+                    selectedTab = selectedTab,
+                    activeDownloadCount = activeDownloadCount,
+                    onSelectTab = { selectedTab = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
                 )
             }
 
-            // Floating Pill Frosted Glass Bottom Navigation Dock
-            FloatingGlassNavDock(
-                selectedTab = selectedTab,
-                activeDownloadCount = activeDownloadCount,
-                onSelectTab = { selectedTab = it },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-            )
+            // Full-Screen New Window for YouTube / Platform Browsing
+            AnimatedVisibility(
+                visible = activeBrowserSite != null,
+                enter = slideInVertically { it / 8 } + fadeIn(),
+                exit = slideOutVertically { it / 8 } + fadeOut()
+            ) {
+                activeBrowserSite?.let { site ->
+                    InAppSiteBrowserWindow(
+                        siteTitle = site.name,
+                        initialUrl = site.url,
+                        accentColor = Color(site.accentHex),
+                        activeDownloadCount = activeDownloadCount,
+                        onOpenDownloadsTab = {
+                            activeBrowserSite = null
+                            selectedTab = 1
+                        },
+                        onExtractVideoOrPlaylist = viewModel::extractUrl,
+                        onClose = { activeBrowserSite = null }
+                    )
+                }
+            }
 
-            // Extracting Progress Overlay
+            // Extracting Progress Overlay (Rendered Above Platform Window)
             if (isExtracting) {
                 Box(
                     modifier = Modifier
@@ -189,7 +226,9 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 extraction = result,
                 onDownloadSelected = { entries, format ->
                     viewModel.startPlaylistDownload(result, entries, format)
-                    selectedTab = 1
+                    if (activeBrowserSite == null) {
+                        selectedTab = 1
+                    }
                 },
                 onDismiss = viewModel::dismissExtractionSheet
             )
@@ -198,7 +237,9 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 extraction = result,
                 onSelectFormat = { format ->
                     viewModel.startSingleDownload(result, format)
-                    selectedTab = 1
+                    if (activeBrowserSite == null) {
+                        selectedTab = 1
+                    }
                 },
                 onSwitchToPlaylist = { playlistUrl ->
                     viewModel.extractUrl(playlistUrl, forcePlaylist = true)
@@ -264,8 +305,8 @@ private fun FloatingGlassNavDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         DockNavItem(
-            icon = Icons.Rounded.PlayCircle,
-            label = "YouTube",
+            icon = Icons.Rounded.Explore,
+            label = "Explore",
             selected = selectedTab == 0,
             badgeCount = 0,
             onClick = { onSelectTab(0) },
@@ -281,7 +322,7 @@ private fun FloatingGlassNavDock(
         )
         DockNavItem(
             icon = Icons.Rounded.Build,
-            label = "Settings",
+            label = "Tools",
             selected = selectedTab == 2,
             badgeCount = 0,
             onClick = { onSelectTab(2) },

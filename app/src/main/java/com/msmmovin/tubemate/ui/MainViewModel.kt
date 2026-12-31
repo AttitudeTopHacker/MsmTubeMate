@@ -10,6 +10,7 @@ import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
+import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val downloads: StateFlow<List<DownloadItem>> = downloadCoordinator.downloads
 
     val searchHistory: StateFlow<List<String>> = storageManager.searchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedSites: StateFlow<List<SavedSite>> = storageManager.savedSitesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val downloadSettings: StateFlow<DownloadSettings> = storageManager.downloadSettingsFlow
@@ -175,6 +179,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearchHistory() {
         viewModelScope.launch {
             storageManager.clearSearchHistory()
+        }
+    }
+
+    fun addCustomSite(name: String, url: String) {
+        viewModelScope.launch {
+            storageManager.addSavedSite(name, url)
+        }
+    }
+
+    fun removeCustomSite(siteId: String) {
+        viewModelScope.launch {
+            storageManager.removeSavedSite(siteId)
         }
     }
 

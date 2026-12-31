@@ -42,7 +42,8 @@ class LocalStorageManager(private val context: Context) {
             SavedSite("ytm", "YT Music", "https://music.youtube.com", 0xFFFF006E, false),
             SavedSite("ig", "Instagram", "https://www.instagram.com", 0xFFE1306C, false),
             SavedSite("x", "X / Twitter", "https://x.com", 0xFF38BDF8, false),
-            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false)
+            SavedSite("fb", "Facebook", "https://m.facebook.com", 0xFF3B82F6, false),
+            SavedSite("tt", "TikTok", "https://www.tiktok.com", 0xFF00F5D4, false)
         )
     }
 
