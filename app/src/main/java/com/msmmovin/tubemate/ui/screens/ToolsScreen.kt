@@ -35,9 +35,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.model.DownloadSettings
+import com.msmmovin.tubemate.ui.components.GitHubDeveloperProfileCard
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
+import com.msmmovin.tubemate.ui.components.HomeLayoutSelectorCard
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 
@@ -46,6 +48,7 @@ fun ToolsScreen(
     engineVersion: String,
     isUpdatingEngine: Boolean,
     downloadSettings: DownloadSettings,
+    onUpdateSettings: ((DownloadSettings) -> DownloadSettings) -> Unit,
     onOpenDownloadSettings: () -> Unit,
     onOpenStatusSaver: () -> Unit,
     onUpdateEngine: () -> Unit
@@ -127,6 +130,16 @@ fun ToolsScreen(
                     }
                 }
             }
+        }
+
+        // Main Page UI Theme Switcher (H2 Default / H3 StreamHub)
+        item {
+            HomeLayoutSelectorCard(
+                selectedStyle = downloadSettings.homeLayoutStyle,
+                onSelectStyle = { style ->
+                    onUpdateSettings { it.copy(homeLayoutStyle = style) }
+                }
+            )
         }
 
         // WhatsApp Status Saver Card
@@ -243,6 +256,11 @@ fun ToolsScreen(
                     )
                 }
             }
+        }
+
+        // Developer GitHub Profile Card (Always Visible in Settings)
+        item {
+            GitHubDeveloperProfileCard()
         }
 
         // About & Mandatory Branding Section

@@ -1,8 +1,12 @@
 package com.msmmovin.tubemate.download
 
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,6 +17,7 @@ import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.local.LocalStorageManager
 import com.msmmovin.tubemate.data.model.DownloadItem
 import com.msmmovin.tubemate.data.model.DownloadStatus
+import com.msmmovin.tubemate.data.model.LowStorageBannerState
 import com.msmmovin.tubemate.data.model.MediaCategory
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
@@ -31,6 +36,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -54,8 +60,26 @@ class DownloadCoordinator(
     private val _isQueuePaused = MutableStateFlow(false)
     val isQueuePaused: StateFlow<Boolean> = _isQueuePaused.asStateFlow()
 
+    private val _lowStorageBanner = MutableStateFlow<LowStorageBannerState?>(null)
+    val lowStorageBanner: StateFlow<LowStorageBannerState?> = _lowStorageBanner.asStateFlow()
+
+    @Volatile
+    private var pausedForOffline = false
+
+    @Volatile
+    private var pausedForLowStorage = false
+
+    @Volatile
+    private var systemStorageLow = false
+
+    @Volatile
+    private var cachedStorageLimitMb = 500
+
     init {
+        registerNetworkRecoveryObserver()
+        registerStorageBroadcastObserver()
         scope.launch {
+            cachedStorageLimitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
             val saved = storageManager.getSavedDownloadsSnapshot()
             val maxSeq = saved.maxOfOrNull { it.sequenceOrder } ?: 0L
             nextSequence.set(maxSeq + 1L)
@@ -63,6 +87,69 @@ class DownloadCoordinator(
             if (saved.any { it.status == DownloadStatus.QUEUED }) {
                 dispatchNextTasks()
             }
+        }
+    }
+
+    private fun registerStorageBroadcastObserver() {
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_DEVICE_STORAGE_LOW)
+                addAction(Intent.ACTION_DEVICE_STORAGE_OK)
+            }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_DEVICE_STORAGE_LOW -> {
+                            systemStorageLow = true
+                            scope.launch {
+                                val limitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
+                                cachedStorageLimitMb = limitMb
+                                if (limitMb > 0) {
+                                    val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                                    pauseAllForLowStorage(freeMb, limitMb, interruptedTaskId = null)
+                                }
+                            }
+                        }
+                        Intent.ACTION_DEVICE_STORAGE_OK -> {
+                            systemStorageLow = false
+                            if (pausedForLowStorage) {
+                                scope.launch {
+                                    val limitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
+                                    val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                                    if (limitMb <= 0 || freeMb >= limitMb) {
+                                        clearLowStoragePauseAndResume()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+    }
+
+    private fun registerNetworkRecoveryObserver() {
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (pausedForOffline) {
+                        pausedForOffline = false
+                        _isQueuePaused.value = false
+                        _downloads.update { list ->
+                            list.map { item ->
+                                if (item.status == DownloadStatus.QUEUED && "internet" in item.statusDetail.lowercase()) {
+                                    item.copy(statusDetail = "Waiting in queue...")
+                                } else {
+                                    item
+                                }
+                            }
+                        }
+                        dispatchNextTasks()
+                    }
+                }
+            })
         }
     }
 
@@ -131,14 +218,94 @@ class DownloadCoordinator(
     }
 
     fun toggleQueuePaused() {
+        pausedForOffline = false
         val next = !_isQueuePaused.value
+        if (!next && pausedForLowStorage) {
+            scope.launch {
+                val limitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
+                cachedStorageLimitMb = limitMb
+                val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                if (limitMb > 0 && freeMb < limitMb) {
+                    _lowStorageBanner.value = LowStorageBannerState(freeMb, limitMb)
+                    return@launch
+                }
+                clearLowStoragePauseAndResume()
+            }
+            return
+        }
         _isQueuePaused.value = next
         if (!next) {
             dispatchNextTasks()
         }
     }
 
+    fun resumeCheckingStorage(onStillLow: ((freeMb: Long, thresholdMb: Int) -> Unit)? = null) {
+        scope.launch {
+            val limitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
+            cachedStorageLimitMb = limitMb
+            val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+            if (limitMb > 0 && (systemStorageLow && freeMb < limitMb || freeMb < limitMb)) {
+                _lowStorageBanner.value = LowStorageBannerState(freeMb, limitMb)
+                withContext(Dispatchers.Main) {
+                    onStillLow?.invoke(freeMb, limitMb)
+                }
+            } else {
+                systemStorageLow = false
+                clearLowStoragePauseAndResume()
+            }
+        }
+    }
+
+    fun recheckStorageIfPaused(onAutoResumed: ((freeMb: Long) -> Unit)? = null) {
+        if (!pausedForLowStorage && _lowStorageBanner.value == null) return
+        scope.launch {
+            val limitMb = storageManager.getSettingsSnapshot().minFreeStorageMb
+            cachedStorageLimitMb = limitMb
+            val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+            if (limitMb <= 0 || freeMb >= limitMb) {
+                systemStorageLow = false
+                clearLowStoragePauseAndResume()
+                withContext(Dispatchers.Main) {
+                    onAutoResumed?.invoke(freeMb)
+                }
+            } else {
+                _lowStorageBanner.value = LowStorageBannerState(freeMb = freeMb, thresholdMb = limitMb)
+                val updatedDetail = "Paused • Low Storage ($freeMb MB left)"
+                _downloads.update { list ->
+                    list.map { item ->
+                        if (item.status == DownloadStatus.QUEUED && "low storage" in item.statusDetail.lowercase()) {
+                            item.copy(statusDetail = updatedDetail)
+                        } else {
+                            item
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clearLowStoragePauseAndResume() {
+        pausedForLowStorage = false
+        _lowStorageBanner.value = null
+        _isQueuePaused.value = false
+        _downloads.update { list ->
+            list.map { item ->
+                if (item.status == DownloadStatus.QUEUED && "low storage" in item.statusDetail.lowercase()) {
+                    item.copy(statusDetail = "Waiting in queue...")
+                } else {
+                    item
+                }
+            }
+        }
+        dispatchNextTasks()
+    }
+
     fun resumeQueueIfIdle() {
+        pausedForOffline = false
+        if (pausedForLowStorage) {
+            resumeCheckingStorage()
+            return
+        }
         if (_isQueuePaused.value) {
             _isQueuePaused.value = false
         }
@@ -146,7 +313,20 @@ class DownloadCoordinator(
     }
 
     fun notifySettingsChanged() {
-        dispatchNextTasks()
+        scope.launch {
+            val settings = storageManager.getSettingsSnapshot()
+            cachedStorageLimitMb = settings.minFreeStorageMb
+            if (pausedForLowStorage) {
+                val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                if (settings.minFreeStorageMb <= 0 || freeMb >= settings.minFreeStorageMb) {
+                    clearLowStoragePauseAndResume()
+                    return@launch
+                } else {
+                    _lowStorageBanner.value = LowStorageBannerState(freeMb, settings.minFreeStorageMb)
+                }
+            }
+            dispatchNextTasks()
+        }
     }
 
     fun cancelAllPending() {
@@ -171,6 +351,7 @@ class DownloadCoordinator(
                 if (_isQueuePaused.value) return@withLock
 
                 val settings = storageManager.getSettingsSnapshot()
+                cachedStorageLimitMb = settings.minFreeStorageMb
                 var running = _downloads.value.count {
                     it.status == DownloadStatus.EXTRACTING ||
                         it.status == DownloadStatus.DOWNLOADING ||
@@ -181,6 +362,29 @@ class DownloadCoordinator(
                 val queuedInOrder = _downloads.value
                     .filter { it.status == DownloadStatus.QUEUED }
                     .sortedBy { it.sequenceOrder }
+
+                if (queuedInOrder.isNotEmpty() && settings.minFreeStorageMb > 0) {
+                    val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                    if (systemStorageLow || freeMb < settings.minFreeStorageMb) {
+                        pauseAllForLowStorage(freeMb, settings.minFreeStorageMb, interruptedTaskId = null)
+                        return@withLock
+                    }
+                }
+
+                if (queuedInOrder.isNotEmpty() && !UrlAndFileUtils.isNetworkConnected(context)) {
+                    pausedForOffline = true
+                    _isQueuePaused.value = true
+                    _downloads.update { list ->
+                        list.map { item ->
+                            if (item.status == DownloadStatus.QUEUED) {
+                                item.copy(statusDetail = "Waiting for internet...")
+                            } else {
+                                item
+                            }
+                        }
+                    }
+                    return@withLock
+                }
 
                 var index = 0
                 while (running < settings.maxConcurrentDownloads && index < queuedInOrder.size) {
@@ -259,6 +463,10 @@ class DownloadCoordinator(
                     updateTask(taskId) { it.copy(formatLabel = resolvedLabel) }
                 }
 
+                var directMaxProgress = 0f
+                var directMaxDownloaded = 0L
+                var directMaxTotal = 0L
+
                 producedFile = runCatching {
                     DirectMediaDownloader.download(
                         context = context,
@@ -267,19 +475,32 @@ class DownloadCoordinator(
                         safeTitle = safeTitle,
                         isCanceled = {
                             _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
+                        },
+                        checkLowStorageMb = {
+                            val limit = cachedStorageLimitMb
+                            if (limit <= 0) null
+                            else {
+                                val free = UrlAndFileUtils.getAvailableStorageMb(context)
+                                if (systemStorageLow || free < limit) free else null
+                            }
                         }
                     ) { progress, doneBytes, totalBytes, speed, eta, stage ->
                         val isMerging = "Merging" in stage || "Converting" in stage
+                        directMaxProgress = maxOf(directMaxProgress, progress).coerceIn(0.03f, 0.99f)
+                        directMaxTotal = maxOf(directMaxTotal, totalBytes)
+                        directMaxDownloaded = maxOf(directMaxDownloaded, doneBytes).let { d ->
+                            if (directMaxTotal > 0L) d.coerceAtMost(directMaxTotal) else d
+                        }
                         updateTask(taskId) {
                             if (it.status == DownloadStatus.CANCELED) {
                                 it
                             } else {
                                 it.copy(
                                     status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
-                                    progress = progress.coerceIn(0.03f, 0.99f),
+                                    progress = directMaxProgress,
                                     etaSeconds = eta,
-                                    downloadedBytes = doneBytes,
-                                    totalBytes = totalBytes,
+                                    downloadedBytes = directMaxDownloaded,
+                                    totalBytes = directMaxTotal,
                                     speedText = if (isMerging) "" else speed,
                                     statusDetail = stage
                                 )
@@ -287,6 +508,7 @@ class DownloadCoordinator(
                         }
                     }
                 }.onFailure { err ->
+                    if (err is DirectMediaDownloader.LowStoragePauseException) throw err
                     Log.w("DownloadCoordinator", "Direct download fallback for ${current.title}: ${err.message}")
                 }.getOrNull()
 
@@ -311,78 +533,161 @@ class DownloadCoordinator(
                     stagingDir.deleteRecursively()
                     return
                 }
+                val limitMb = cachedStorageLimitMb
+                if (limitMb > 0) {
+                    val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                    if (systemStorageLow || freeMb < limitMb) {
+                        throw DirectMediaDownloader.LowStoragePauseException(freeMb)
+                    }
+                }
+                if (!UrlAndFileUtils.isNetworkConnected(context)) {
+                    throw IllegalStateException("No internet connection")
+                }
                 if (!ytDlpEngine.ensureInitialized()) {
                     throw IllegalStateException("Failed to initialize yt-dlp runtime")
                 }
 
-                ytDlpEngine.executeDownload(
-                    url = current.sourceUrl,
-                    outputTemplate = outputTemplate,
-                    format = format,
-                    processId = taskId,
-                    fastFragments = fastFragments
-                ) { progress, eta, line ->
-                    val lowerLine = line.lowercase()
-                    val isMerging = "ffmpeg" in lowerLine ||
-                        "merging" in lowerLine ||
-                        "merger" in lowerLine ||
-                        "fixup" in lowerLine ||
-                        "extractaudio" in lowerLine ||
-                        "postprocess" in lowerLine
-                    val hasRealDownloadProgress = progress > 0f || eta > 0L || "[download]" in lowerLine
-                    val metrics = if (hasRealDownloadProgress && !isMerging) {
-                        parseYtDlpMetrics(line, progress, eta)
-                    } else null
+                var streamPhase = 0 // 1 = primary/video stream, 2 = secondary audio stream
+                var maxRawStream1Pct = 0f
+                var stream1LockedBytes = 0L
+                var monoProgress = 0f
+                var monoDownloaded = 0L
+                var monoTotal = 0L
+                var lastYtDlpStorageCheckBytes = 0L
+                var interruptedForLowStorageMb: Long? = null
+                val isSingleProgressive = current.isAudio ||
+                    format.ytDlpFormatSelector.startsWith("best[") ||
+                    "+" !in format.ytDlpFormatSelector
 
-                    updateTask(taskId) {
-                        if (it.status == DownloadStatus.CANCELED) {
-                            it
-                        } else if (isMerging) {
-                            val finalBytes = it.totalBytes.takeIf { b -> b > 0L } ?: it.downloadedBytes
-                            it.copy(
-                                status = DownloadStatus.MERGING,
-                                progress = maxOf(it.progress, 0.94f),
-                                etaSeconds = -1L,
-                                downloadedBytes = finalBytes,
-                                totalBytes = finalBytes,
-                                speedText = "",
-                                statusDetail = if (current.isAudio) "Converting audio..." else "Merging Video & Audio..."
-                            )
-                        } else if (!hasRealDownloadProgress) {
-                            val prepLabel = when {
-                                "info" in lowerLine || "format" in lowerLine -> "Selecting best quality..."
-                                current.isAudio -> "Preparing audio..."
-                                else -> "Preparing video..."
+                try {
+                    ytDlpEngine.executeDownload(
+                        url = current.sourceUrl,
+                        outputTemplate = outputTemplate,
+                        format = format,
+                        processId = taskId,
+                        fastFragments = fastFragments
+                    ) { progress, eta, line ->
+                        val lowerLine = line.lowercase()
+                        val isMerging = "ffmpeg" in lowerLine ||
+                            "merging" in lowerLine ||
+                            "merger" in lowerLine ||
+                            "fixup" in lowerLine ||
+                            "extractaudio" in lowerLine ||
+                            "postprocess" in lowerLine
+
+                        if ("[download] destination:" in lowerLine) {
+                            if (streamPhase == 0) {
+                                streamPhase = 1
+                            } else if (streamPhase == 1 && !isSingleProgressive) {
+                                streamPhase = 2
+                                stream1LockedBytes = maxOf(monoTotal, monoDownloaded)
                             }
-                            it.copy(
-                                status = DownloadStatus.EXTRACTING,
-                                etaSeconds = -1L,
-                                speedText = "",
-                                statusDetail = prepLabel
-                            )
-                        } else {
-                            val nextProgress = if (progress > 0f && progress <= 100f) {
-                                (progress / 100f).coerceIn(0.03f, 0.99f)
+                        } else if (!isSingleProgressive && streamPhase <= 1 && maxRawStream1Pct >= 82f && progress in 0.1f..30f) {
+                            streamPhase = 2
+                            stream1LockedBytes = maxOf(monoTotal, monoDownloaded)
+                        }
+
+                        val hasRealDownloadProgress = progress > 0f || eta > 0L || "[download]" in lowerLine
+                        val metrics = if (hasRealDownloadProgress && !isMerging) {
+                            parseYtDlpMetrics(line, progress, eta)
+                        } else null
+
+                        updateTask(taskId) {
+                            if (it.status == DownloadStatus.CANCELED) {
+                                it
+                            } else if (isMerging) {
+                                monoProgress = maxOf(monoProgress, 0.94f)
+                                val finalBytes = maxOf(monoTotal, monoDownloaded)
+                                monoTotal = finalBytes
+                                monoDownloaded = finalBytes
+                                it.copy(
+                                    status = DownloadStatus.MERGING,
+                                    progress = monoProgress,
+                                    etaSeconds = -1L,
+                                    downloadedBytes = finalBytes,
+                                    totalBytes = finalBytes,
+                                    speedText = "",
+                                    statusDetail = if (current.isAudio) "Converting audio..." else "Merging Video & Audio..."
+                                )
+                            } else if (!hasRealDownloadProgress) {
+                                val prepLabel = when {
+                                    "info" in lowerLine || "format" in lowerLine -> "Selecting best quality..."
+                                    current.isAudio -> "Preparing audio..."
+                                    else -> "Preparing video..."
+                                }
+                                it.copy(
+                                    status = DownloadStatus.EXTRACTING,
+                                    etaSeconds = -1L,
+                                    speedText = "",
+                                    statusDetail = prepLabel
+                                )
                             } else {
-                                it.progress
+                                if (streamPhase == 0) streamPhase = 1
+                                val rawPct = progress.coerceIn(0f, 100f)
+                                if (streamPhase == 1) {
+                                    maxRawStream1Pct = maxOf(maxRawStream1Pct, rawPct)
+                                }
+
+                                val candidateProgress = if (progress > 0f && progress <= 100f) {
+                                    when {
+                                        isSingleProgressive -> (0.03f + (rawPct / 100f) * 0.95f)
+                                        streamPhase == 1 -> (0.03f + (rawPct / 100f) * 0.75f)
+                                        else -> (0.78f + (rawPct / 100f) * 0.14f)
+                                    }
+                                } else {
+                                    monoProgress
+                                }
+
+                                val rawTotal = metrics?.totalBytes ?: 0L
+                                val rawDone = metrics?.downloadedBytes ?: 0L
+                                val candidateTotal = when {
+                                    streamPhase == 2 && rawTotal > 0L -> stream1LockedBytes + rawTotal
+                                    rawTotal > 0L -> rawTotal
+                                    else -> monoTotal
+                                }
+                                val candidateDone = when {
+                                    streamPhase == 2 -> stream1LockedBytes + rawDone
+                                    rawDone > 0L -> rawDone
+                                    candidateTotal > 0L -> (candidateTotal * (rawPct / 100f)).toLong()
+                                    else -> monoDownloaded
+                                }
+
+                                // Strict monotonic lock: percentage & MB never bounce backwards
+                                monoProgress = maxOf(monoProgress, candidateProgress).coerceIn(0.03f, 0.99f)
+                                monoTotal = maxOf(monoTotal, candidateTotal)
+                                monoDownloaded = maxOf(monoDownloaded, candidateDone).let { d ->
+                                    if (monoTotal > 0L) d.coerceAtMost(monoTotal) else d
+                                }
+
+                                val activeLimit = cachedStorageLimitMb
+                                if (activeLimit > 0 && monoDownloaded - lastYtDlpStorageCheckBytes >= 10L * 1024L * 1024L) {
+                                    lastYtDlpStorageCheckBytes = monoDownloaded
+                                    val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
+                                    if (systemStorageLow || freeMb < activeLimit) {
+                                        interruptedForLowStorageMb = freeMb
+                                        ytDlpEngine.cancelDownload(taskId)
+                                    }
+                                }
+
+                                val nextSpeed = metrics?.speedText?.takeIf { s -> s.isNotBlank() } ?: it.speedText
+                                val nextEta = metrics?.etaSeconds?.takeIf { e -> e > 0L } ?: eta
+                                it.copy(
+                                    status = DownloadStatus.DOWNLOADING,
+                                    progress = monoProgress,
+                                    etaSeconds = nextEta,
+                                    downloadedBytes = monoDownloaded,
+                                    totalBytes = monoTotal,
+                                    speedText = nextSpeed,
+                                    statusDetail = "Downloading"
+                                )
                             }
-                            val nextTotal = metrics?.totalBytes?.takeIf { b -> b > 0L } ?: it.totalBytes
-                            val nextDone = metrics?.downloadedBytes?.takeIf { b -> b > 0L }
-                                ?: if (nextTotal > 0L) (nextTotal * nextProgress).toLong() else it.downloadedBytes
-                            val nextSpeed = metrics?.speedText?.takeIf { s -> s.isNotBlank() } ?: it.speedText
-                            val nextEta = metrics?.etaSeconds?.takeIf { e -> e > 0L } ?: eta
-                            it.copy(
-                                status = DownloadStatus.DOWNLOADING,
-                                progress = nextProgress,
-                                etaSeconds = nextEta,
-                                downloadedBytes = nextDone,
-                                totalBytes = nextTotal,
-                                speedText = nextSpeed,
-                                statusDetail = "Downloading"
-                            )
                         }
                     }
+                } catch (err: Throwable) {
+                    interruptedForLowStorageMb?.let { throw DirectMediaDownloader.LowStoragePauseException(it) }
+                    throw err
                 }
+                interruptedForLowStorageMb?.let { throw DirectMediaDownloader.LowStoragePauseException(it) }
 
                 producedFile = stagingDir.listFiles()
                     ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
@@ -418,23 +723,51 @@ class DownloadCoordinator(
             }
         } catch (t: Throwable) {
             stagingDir.deleteRecursively()
+            val lowStorageErr = t as? DirectMediaDownloader.LowStoragePauseException
+                ?: (t.cause as? DirectMediaDownloader.LowStoragePauseException)
+            if (lowStorageErr != null) {
+                pauseAllForLowStorage(lowStorageErr.freeMb, cachedStorageLimitMb, interruptedTaskId = taskId)
+                return
+            }
             val wasCanceled = _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
             if (!wasCanceled) {
-                val rawErr = ytDlpEngine.extractCleanError(t)
-                    .replace(Regex("""\[[^\]]+\]\s*"""), "")
-                    .trim()
-                    .ifBlank { "Download failed, tap Retry" }
+                val friendlyErr = formatFriendlyDownloadError(t, context)
                 updateTask(taskId) {
                     it.copy(
                         status = DownloadStatus.FAILED,
                         speedText = "",
-                        statusDetail = rawErr
+                        statusDetail = friendlyErr
                     )
                 }
             }
         } finally {
             storageManager.saveDownloadRecords(_downloads.value)
         }
+    }
+
+    private fun pauseAllForLowStorage(freeMb: Long, thresholdMb: Int, interruptedTaskId: String?) {
+        pausedForLowStorage = true
+        _isQueuePaused.value = true
+        _lowStorageBanner.value = LowStorageBannerState(freeMb = freeMb, thresholdMb = thresholdMb)
+        val pauseDetail = "Paused • Low Storage (${freeMb} MB left)"
+        _downloads.update { list ->
+            list.map { item ->
+                when {
+                    item.id == interruptedTaskId -> item.copy(
+                        status = DownloadStatus.QUEUED,
+                        progress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = 0L,
+                        speedText = "",
+                        etaSeconds = -1L,
+                        statusDetail = pauseDetail
+                    )
+                    item.status == DownloadStatus.QUEUED -> item.copy(statusDetail = pauseDetail)
+                    else -> item
+                }
+            }
+        }
+        scope.launch { storageManager.saveDownloadRecords(_downloads.value) }
     }
 
     fun cancelTask(taskId: String) {
@@ -461,6 +794,7 @@ class DownloadCoordinator(
             }
             _downloads.update { list -> list.filterNot { it.id == item.id } }
             storageManager.saveDownloadRecords(_downloads.value)
+            recheckStorageIfPaused()
         }
     }
 
@@ -499,6 +833,8 @@ class DownloadCoordinator(
             }
             if (count > 0) {
                 storageManager.saveDownloadRecords(_downloads.value)
+                pausedForLowStorage = false
+                _lowStorageBanner.value = null
                 _isQueuePaused.value = false
                 dispatchNextTasks()
             }
@@ -521,6 +857,8 @@ class DownloadCoordinator(
         }
         scope.launch {
             storageManager.saveDownloadRecords(_downloads.value)
+            pausedForLowStorage = false
+            _lowStorageBanner.value = null
             _isQueuePaused.value = false
             dispatchNextTasks()
         }
@@ -636,6 +974,53 @@ class DownloadCoordinator(
     private fun updateTask(taskId: String, transform: (DownloadItem) -> DownloadItem) {
         _downloads.update { list ->
             list.map { item -> if (item.id == taskId) transform(item) else item }
+        }
+    }
+
+    private fun formatFriendlyDownloadError(t: Throwable, context: Context): String {
+        if (!UrlAndFileUtils.isNetworkConnected(context)) {
+            return "No internet connection — Turn on Data/Wi-Fi & tap Retry"
+        }
+        val combined = buildString {
+            var cur: Throwable? = t
+            var depth = 0
+            while (cur != null && depth < 5) {
+                cur.message?.let { append(it).append(' ') }
+                append(cur.javaClass.simpleName).append(' ')
+                cur = cur.cause
+                depth++
+            }
+        }
+        val lower = combined.lowercase()
+        return when {
+            "no address associated with hostname" in lower ||
+                "unknownhostexception" in lower ||
+                "unable to resolve host" in lower ||
+                "unable to download api page" in lower ||
+                "network is unreachable" in lower ||
+                "failed to connect" in lower ||
+                "connectexception" in lower ||
+                "no internet connection" in lower ->
+                "No internet connection — Check network & tap Retry"
+            "timed out" in lower || "timeout" in lower || "connection reset" in lower || "broken pipe" in lower || "eof" in lower ->
+                "Connection lost or timed out — Tap Retry"
+            "http 403" in lower || "forbidden" in lower || "429" in lower || "too many requests" in lower ->
+                "Stream blocked or expired — Tap Retry"
+            "private video" in lower || "unavailable" in lower || "removed" in lower ->
+                "This video is private or unavailable"
+            "sign in" in lower || "age" in lower ->
+                "Video requires YouTube login / age check"
+            "wi-fi only" in lower ->
+                "Wi-Fi Only mode enabled in Settings"
+            else -> {
+                ytDlpEngine.extractCleanError(t)
+                    .replace(Regex("""\[[^\]]+\]\s*"""), "")
+                    .replace(Regex("""^[A-Za-z0-9_-]{8,14}:\s*"""), "")
+                    .substringBefore("(caused by")
+                    .trim()
+                    .take(85)
+                    .ifBlank { "Download failed — Tap Retry" }
+            }
         }
     }
 

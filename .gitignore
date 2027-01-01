@@ -13,3 +13,6 @@ local.properties
 app/.cxx/
 *.apk
 *.aab
+*.jks
+*.keystore
+.signing/

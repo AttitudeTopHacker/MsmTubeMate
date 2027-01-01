@@ -583,7 +583,7 @@ object YouTubeInnerTubeExtractor {
     fun extractPlaylist(
         playlistId: String,
         seedVideoId: String? = null,
-        maxEntries: Int = 3000,
+        maxEntries: Int = 1500,
         onProgress: ((String) -> Unit)? = null
     ): MediaExtractionResult? {
         val isMix = playlistId.startsWith("RD", ignoreCase = true) ||
@@ -598,44 +598,63 @@ object YouTubeInnerTubeExtractor {
         val seenIds = mutableSetOf<String>()
         var playlistTitle: String? = null
         var owner = "YouTube"
+        var visitorData: String? = null
+
+        fun paginateBrowsePlaylist(initialPage: JSONObject?) {
+            var pageData = initialPage
+            if (pageData == null) return
+
+            val headerList = mutableListOf<JSONObject>()
+            collectObjectsByKey(pageData, "playlistHeaderRenderer", headerList)
+            playlistTitle = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("title")) }?.ifBlank { null }
+                ?: pageData.optJSONObject("metadata")?.optJSONObject("playlistMetadataRenderer")?.optString("title")?.ifBlank { null }
+                ?: playlistTitle
+            owner = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("ownerText")) }?.ifBlank { null } ?: owner
+
+            var pageCount = 0
+            val seenTokens = mutableSetOf<String>()
+            while (pageData != null && entries.size < maxEntries && pageCount < 40) {
+                visitorData = pageData.optJSONObject("responseContext")
+                    ?.optString("visitorData")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: visitorData
+
+                val before = entries.size
+                parseStandardPlaylistEntries(pageData, seenIds, maxEntries, entries)
+                onProgress?.invoke("Loaded ${entries.size} tracks...")
+
+                val nextToken = extractPlaylistContinuationToken(pageData)
+                if (nextToken.isNullOrBlank() || !seenTokens.add(nextToken) || (pageCount > 0 && entries.size == before)) {
+                    break
+                }
+                pageData = runCatching { fetchBrowseContinuation(nextToken, visitorData) }.getOrNull()
+                pageCount++
+            }
+        }
 
         // 1. Standard / Album / Channel playlists with full continuation pagination (supports 1000+ videos!)
         if (!isMix) {
-            var pageData: JSONObject? = runCatching {
+            val webInitial = runCatching {
                 fetchWebInitialData(UrlAndFileUtils.buildYouTubePlaylistUrl(playlistId))
-            }.getOrNull() ?: runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
+            }.getOrNull()
+            paginateBrowsePlaylist(webInitial)
 
-            if (pageData != null) {
-                val headerList = mutableListOf<JSONObject>()
-                collectObjectsByKey(pageData, "playlistHeaderRenderer", headerList)
-                playlistTitle = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("title")) }?.ifBlank { null }
-                    ?: pageData.optJSONObject("metadata")?.optJSONObject("playlistMetadataRenderer")?.optString("title")?.ifBlank { null }
-                owner = headerList.firstOrNull()?.let { readTextFromNode(it.optJSONObject("ownerText")) }?.ifBlank { null } ?: "YouTube"
-
-                var pageCount = 0
-                val seenTokens = mutableSetOf<String>()
-                while (pageData != null && entries.size < maxEntries && pageCount < 35) {
-                    val before = entries.size
-                    parseStandardPlaylistEntries(pageData, seenIds, maxEntries, entries)
-                    onProgress?.invoke("Loaded ${entries.size} tracks...")
-
-                    val nextToken = extractPlaylistContinuationToken(pageData)
-                    if (nextToken.isNullOrBlank() || !seenTokens.add(nextToken) || (pageCount > 0 && entries.size == before)) {
-                        break
-                    }
-                    pageData = runCatching { fetchBrowseContinuation(nextToken) }.getOrNull()
-                    pageCount++
-                }
+            if (entries.isEmpty()) {
+                val browseInitial = runCatching { fetchBrowseInitialData("VL$playlistId") }.getOrNull()
+                paginateBrowsePlaylist(browseInitial)
             }
         }
 
         // 2. Mix / Radio / Watch-panel playlists (RD..., RDMM..., RDCLAK...) via /youtubei/v1/next
         if (entries.isEmpty()) {
+            val mixTarget = minOf(maxEntries, 1000)
             val inferredSeed = seedVideoId ?: inferSeedVideoIdFromMix(playlistId)
-            var nextData: JSONObject? = runCatching { fetchNextPlaylistData(playlistId, inferredSeed) }.getOrNull()
-                ?: inferredSeed?.let { vid ->
-                    runCatching { fetchWebInitialData("https://www.youtube.com/watch?v=$vid&list=$playlistId") }.getOrNull()
-                }
+            var nextData: JSONObject? = runCatching {
+                fetchNextPlaylistData(playlistId, inferredSeed, index = 0, visitorData = visitorData)
+            }.getOrNull() ?: inferredSeed?.let { vid ->
+                runCatching { fetchWebInitialData("https://www.youtube.com/watch?v=$vid&list=$playlistId") }.getOrNull()
+            }
+
             if (nextData != null) {
                 val panels = mutableListOf<JSONObject>()
                 collectObjectsByKey(nextData, "playlistPanelRenderer", panels)
@@ -650,17 +669,45 @@ object YouTubeInnerTubeExtractor {
                 }
 
                 var pageCount = 0
+                var emptyStreak = 0
                 val seenTokens = mutableSetOf<String>()
-                while (nextData != null && entries.size < maxEntries && pageCount < 25) {
+                val triedSeeds = mutableSetOf<String>().apply {
+                    inferredSeed?.let { add(it) }
+                }
+                while (nextData != null && entries.size < mixTarget && pageCount < 60) {
+                    visitorData = nextData.optJSONObject("responseContext")
+                        ?.optString("visitorData")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: visitorData
+
                     val before = entries.size
-                    parsePanelPlaylistEntries(nextData, seenIds, maxEntries, entries)
+                    parsePanelPlaylistEntries(nextData, seenIds, mixTarget, entries)
                     onProgress?.invoke("Loaded ${entries.size} tracks...")
 
+                    val added = entries.size - before
+                    if (entries.size >= mixTarget) break
+
                     val nextToken = extractPlaylistContinuationToken(nextData)
-                    if (nextToken.isNullOrBlank() || !seenTokens.add(nextToken) || (pageCount > 0 && entries.size == before)) {
-                        break
+                    if (!nextToken.isNullOrBlank() && seenTokens.add(nextToken) && (pageCount == 0 || added > 0)) {
+                        emptyStreak = 0
+                        nextData = runCatching { fetchNextContinuation(nextToken, visitorData) }.getOrNull()
+                    } else {
+                        emptyStreak = if (pageCount > 0 && added == 0) emptyStreak + 1 else 0
+                        if (emptyStreak >= 2) break
+
+                        val candidateSeed = entries.asReversed()
+                            .mapNotNull { UrlAndFileUtils.extractYouTubeVideoId(it.url) }
+                            .firstOrNull { triedSeeds.add(it) }
+                            ?: break
+                        nextData = runCatching {
+                            fetchNextPlaylistData(
+                                playlistId = playlistId,
+                                seedVideoId = candidateSeed,
+                                index = entries.size - 1,
+                                visitorData = visitorData
+                            )
+                        }.getOrNull()
                     }
-                    nextData = runCatching { fetchNextContinuation(nextToken) }.getOrNull()
                     pageCount++
                 }
             }
@@ -758,7 +805,7 @@ object YouTubeInnerTubeExtractor {
     }
 
     private fun extractPlaylistContinuationToken(data: JSONObject): String? {
-        // Scope to playlistVideoListRenderer or appendContinuationItemsAction first so unrelated sidebars don't hijack pagination
+        // Scope to playlist renderers / continuation actions so unrelated sidebars don't hijack pagination
         val scopedRoots = mutableListOf<JSONObject>()
         collectObjectsByKey(data, "playlistVideoListRenderer", scopedRoots)
         collectObjectsByKey(data, "appendContinuationItemsAction", scopedRoots)
@@ -766,13 +813,10 @@ object YouTubeInnerTubeExtractor {
 
         val candidates = if (scopedRoots.isNotEmpty()) scopedRoots else listOf(data)
         for (root in candidates) {
-            val contItems = mutableListOf<JSONObject>()
-            collectObjectsByKey(root, "continuationItemRenderer", contItems)
-            for (item in contItems) {
-                val token = item.optJSONObject("continuationEndpoint")
-                    ?.optJSONObject("continuationCommand")
-                    ?.optString("token")
-                    ?.takeIf { it.isNotBlank() }
+            val radioConts = mutableListOf<JSONObject>()
+            collectObjectsByKey(root, "nextRadioContinuationData", radioConts)
+            for (rc in radioConts) {
+                val token = rc.optString("continuation").takeIf { it.isNotBlank() }
                 if (token != null) return token
             }
 
@@ -782,93 +826,94 @@ object YouTubeInnerTubeExtractor {
                 val token = nc.optString("continuation").takeIf { it.isNotBlank() }
                 if (token != null) return token
             }
+
+            val contItems = mutableListOf<JSONObject>()
+            collectObjectsByKey(root, "continuationItemRenderer", contItems)
+            for (item in contItems) {
+                val endpoint = item.optJSONObject("continuationEndpoint")
+                val directToken = endpoint
+                    ?.optJSONObject("continuationCommand")
+                    ?.optString("token")
+                    ?.takeIf { it.isNotBlank() }
+                if (directToken != null) return directToken
+
+                val commands = endpoint
+                    ?.optJSONObject("commandExecutorCommand")
+                    ?.optJSONArray("commands")
+                if (commands != null) {
+                    for (i in 0 until commands.length()) {
+                        val cmdToken = commands.optJSONObject(i)
+                            ?.optJSONObject("continuationCommand")
+                            ?.optString("token")
+                            ?.takeIf { it.isNotBlank() }
+                        if (cmdToken != null) return cmdToken
+                    }
+                }
+            }
         }
         return null
     }
 
-    private fun fetchBrowseContinuation(token: String): JSONObject? {
+    private fun postWebInnerTube(
+        endpoint: String,
+        visitorData: String? = null,
+        configureBody: JSONObject.() -> Unit
+    ): JSONObject? {
+        val webVersion = "2.20260101.00.00"
+        val clientObj = JSONObject().apply {
+            put("clientName", "WEB")
+            put("clientVersion", webVersion)
+            put("hl", "en")
+            put("gl", "US")
+            if (!visitorData.isNullOrBlank()) {
+                put("visitorData", visitorData)
+            }
+        }
         val payload = JSONObject().apply {
-            put("continuation", token)
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject().apply {
-                        put("clientName", "WEB")
-                        put("clientVersion", "2.20260101.00.00")
-                        put("hl", "en")
-                        put("gl", "US")
-                    }
-                )
-            )
+            put("context", JSONObject().put("client", clientObj))
+            configureBody()
         }.toString()
+
+        val headers = buildMap {
+            put("User-Agent", DESKTOP_UA)
+            put("Origin", "https://www.youtube.com")
+            put("X-YouTube-Client-Name", "1")
+            put("X-YouTube-Client-Version", webVersion)
+            if (!visitorData.isNullOrBlank()) {
+                put("X-Goog-Visitor-Id", visitorData)
+            }
+        }
         val body = httpPostJson(
-            url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            url = "https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false",
             jsonBody = payload,
-            headers = mapOf(
-                "User-Agent" to DESKTOP_UA,
-                "Origin" to "https://www.youtube.com"
-            )
+            headers = headers
         ) ?: return null
         return JSONObject(body)
     }
 
-    private fun fetchNextContinuation(token: String): JSONObject? {
-        val payload = JSONObject().apply {
+    private fun fetchBrowseContinuation(token: String, visitorData: String? = null): JSONObject? =
+        postWebInnerTube("browse", visitorData) {
             put("continuation", token)
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject().apply {
-                        put("clientName", "WEB")
-                        put("clientVersion", "2.20260101.00.00")
-                        put("hl", "en")
-                        put("gl", "US")
-                    }
-                )
-            )
-        }.toString()
-        val body = httpPostJson(
-            url = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
-            jsonBody = payload,
-            headers = mapOf(
-                "User-Agent" to DESKTOP_UA,
-                "Origin" to "https://www.youtube.com"
-            )
-        ) ?: return null
-        return JSONObject(body)
-    }
+        }
 
-    private fun fetchNextPlaylistData(playlistId: String, seedVideoId: String?): JSONObject? {
-        val payload = JSONObject().apply {
+    private fun fetchNextContinuation(token: String, visitorData: String? = null): JSONObject? =
+        postWebInnerTube("next", visitorData) {
+            put("continuation", token)
+        }
+
+    private fun fetchNextPlaylistData(
+        playlistId: String,
+        seedVideoId: String?,
+        index: Int = 0,
+        visitorData: String? = null
+    ): JSONObject? =
+        postWebInnerTube("next", visitorData) {
             put("playlistId", playlistId)
             if (!seedVideoId.isNullOrBlank()) {
                 put("videoId", seedVideoId)
+                if (index > 0) put("index", index)
             }
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject().apply {
-                        put("clientName", "WEB")
-                        put("clientVersion", "2.20260101.00.00")
-                        put("hl", "en")
-                        put("gl", "US")
-                    }
-                )
-            )
-        }.toString()
-        val body = httpPostJson(
-            url = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
-            jsonBody = payload,
-            headers = mapOf(
-                "User-Agent" to DESKTOP_UA,
-                "Origin" to "https://www.youtube.com"
-            )
-        ) ?: return null
-        return JSONObject(body)
-    }
+        }
 
     fun searchVideos(query: String, limit: Int = 15): List<SearchResultItem>? {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
@@ -926,32 +971,10 @@ object YouTubeInnerTubeExtractor {
         return JSONObject(jsonText)
     }
 
-    private fun fetchBrowseInitialData(browseId: String): JSONObject? {
-        val payload = JSONObject().apply {
+    private fun fetchBrowseInitialData(browseId: String): JSONObject? =
+        postWebInnerTube("browse") {
             put("browseId", browseId)
-            put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject().apply {
-                        put("clientName", "WEB")
-                        put("clientVersion", "2.20260101.00.00")
-                        put("hl", "en")
-                        put("gl", "US")
-                    }
-                )
-            )
-        }.toString()
-        val body = httpPostJson(
-            url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
-            jsonBody = payload,
-            headers = mapOf(
-                "User-Agent" to DESKTOP_UA,
-                "Origin" to "https://www.youtube.com"
-            )
-        ) ?: return null
-        return JSONObject(body)
-    }
+        }
 
     private fun extractBalancedJsonAfter(source: String, marker: String): String? {
         val idx = source.indexOf(marker)

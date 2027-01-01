@@ -70,6 +70,7 @@ import coil3.compose.AsyncImage
 import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.model.DownloadItem
 import com.msmmovin.tubemate.data.model.DownloadStatus
+import com.msmmovin.tubemate.data.model.LowStorageBannerState
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
 import com.msmmovin.tubemate.ui.theme.GlassPalette
@@ -80,7 +81,9 @@ import java.io.File
 fun DownloadsScreen(
     downloads: List<DownloadItem>,
     isQueuePaused: Boolean,
+    lowStorageBanner: LowStorageBannerState?,
     onToggleQueuePause: () -> Unit,
+    onResumeLowStorage: () -> Unit,
     onCancel: (String) -> Unit,
     onRetry: (DownloadItem) -> Unit,
     onDelete: (DownloadItem) -> Unit,
@@ -235,6 +238,59 @@ fun DownloadsScreen(
                     onClick = { showActiveTab = false },
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Option S2: Top Warning Banner when Storage Guard pauses downloads
+        if (effectiveActive && lowStorageBanner != null) {
+            val limitLabel = when {
+                lowStorageBanner.thresholdMb >= 1024 && lowStorageBanner.thresholdMb % 1024 == 0 ->
+                    "${lowStorageBanner.thresholdMb / 1024} GB"
+                else -> "${lowStorageBanner.thresholdMb} MB"
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                fillAlpha = 0.14f,
+                borderAccent = GlassPalette.AmberWarning,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Paused: Storage Below $limitLabel",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFCD34D)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Only ${lowStorageBanner.freeMb} MB free. Free space or lower limit to resume.",
+                            fontSize = 11.sp,
+                            color = GlassPalette.TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlassPalette.AmberWarning)
+                            .clickable(onClick = onResumeLowStorage)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Resume",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = GlassPalette.DeepMidnight
+                        )
+                    }
+                }
             }
         }
 
@@ -839,14 +895,21 @@ private fun ActiveDownloadCard(
 
                 DownloadStatus.QUEUED -> {
                     Spacer(modifier = Modifier.height(6.dp))
+                    val lowerDetail = item.statusDetail.lowercase()
+                    val waitingOffline = "internet" in lowerDetail
+                    val waitingStorage = "low storage" in lowerDetail
+                    val queueText = when {
+                        waitingStorage && item.playlistIndex > 0 -> "${item.statusDetail} • #${item.playlistIndex}"
+                        waitingStorage -> item.statusDetail
+                        waitingOffline && item.playlistIndex > 0 -> "Waiting for internet... • #${item.playlistIndex}"
+                        waitingOffline -> "Waiting for internet..."
+                        item.playlistIndex > 0 -> "Waiting in queue • #${item.playlistIndex}"
+                        else -> "Waiting in queue..."
+                    }
                     Text(
-                        text = if (item.playlistIndex > 0) {
-                            "Waiting in queue • #${item.playlistIndex}"
-                        } else {
-                            "Waiting in queue..."
-                        },
+                        text = queueText,
                         fontSize = 11.sp,
-                        color = GlassPalette.TextSecondary,
+                        color = if (waitingOffline || waitingStorage) GlassPalette.AmberWarning else GlassPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

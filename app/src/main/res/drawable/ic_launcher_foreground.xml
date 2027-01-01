@@ -5,32 +5,46 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Frosted glass ring -->
+    <!-- Frosted Glass Shield Box -->
     <path
-        android:fillColor="#1FFFFFFF"
-        android:pathData="M54,24A30,30 0 1,0 54,84A30,30 0 1,0 54,24Z"
-        android:strokeColor="#55FFFFFF"
-        android:strokeWidth="1.5" />
-    <!-- Download arrow + play accent -->
+        android:fillColor="#16FFFFFF"
+        android:pathData="M38,20 H70 Q88,20 88,38 V70 Q88,88 70,88 H38 Q20,88 20,70 V38 Q20,20 38,20 Z"
+        android:strokeColor="#9900F5D4"
+        android:strokeWidth="2.0" />
+    <!-- Subtle Play Media Triangle Silhouette Behind Arrow -->
     <path
-        android:pathData="M49,37L59,37L59,53L67,53L54,68L41,53L49,53Z">
+        android:fillColor="#22FFFFFF"
+        android:pathData="M40,31 L77,52 L40,73 Z"
+        android:strokeColor="#48FFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.4" />
+    <!-- Fused Glowing Cyan-to-Azure Download Arrow -->
+    <path
+        android:pathData="M50,30 H58 V51 H66.5 L54,66.5 L41.5,51 H50 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:endX="67"
-                android:endY="68"
+                android:endY="67"
                 android:startX="41"
-                android:startY="37"
+                android:startY="30"
                 android:type="linear">
                 <item
                     android:color="#00F5D4"
                     android:offset="0.0" />
+                <item
+                    android:color="#38BDF8"
+                    android:offset="0.55" />
                 <item
                     android:color="#3A86FF"
                     android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
+    <!-- Progress Dock Bar (White Base + Neon Mint Active Core) -->
     <path
         android:fillColor="#F8FAFC"
-        android:pathData="M40,71h28v3.5h-28z" />
+        android:pathData="M39.5,71.5 H68.5 Q71,71.5 71,74 Q71,76.5 68.5,76.5 H39.5 Q37,76.5 37,74 Q37,71.5 39.5,71.5 Z" />
+    <path
+        android:fillColor="#00F5D4"
+        android:pathData="M47,71.5 H61 Q62.5,71.5 62.5,74 Q62.5,76.5 61,76.5 H47 Q45.5,76.5 45.5,74 Q45.5,71.5 47,71.5 Z" />
 </vector>

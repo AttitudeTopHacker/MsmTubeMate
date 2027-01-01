@@ -11,8 +11,8 @@ android {
         applicationId = "com.msmmovin.tubemate"
         minSdk = 24
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.2.3"
+        versionCode = 12
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,6 +24,26 @@ android {
         buildConfigField("String", "APP_BRAND_NAME", "\"Msm TubeMate\"")
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("ANDROID_KEY_ALIAS")
+            val kPass = System.getenv("ANDROID_KEY_PASSWORD")
+            if (!ksPath.isNullOrBlank() &&
+                file(ksPath).exists() &&
+                !ksPass.isNullOrBlank() &&
+                !kAlias.isNullOrBlank() &&
+                !kPass.isNullOrBlank()
+            ) {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -32,8 +52,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Uses debug keystore by default so local/CI release APKs are directly installable
-            signingConfig = signingConfigs.getByName("debug")
+            // Use persistent CI/local release keystore when configured so updates never conflict
+            val releaseSigning = signingConfigs.getByName("release")
+            signingConfig = if (releaseSigning.storeFile?.exists() == true) {
+                releaseSigning
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false

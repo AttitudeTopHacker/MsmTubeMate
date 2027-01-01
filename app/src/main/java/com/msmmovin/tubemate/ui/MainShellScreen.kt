@@ -5,13 +5,20 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +43,6 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,13 +56,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.model.DownloadStatus
 import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.ui.components.AmbientGlassBackground
@@ -94,6 +107,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val savedSites by viewModel.savedSites.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val isQueuePaused by viewModel.isQueuePaused.collectAsState()
+    val lowStorageBanner by viewModel.lowStorageBanner.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
     val extractionStatus by viewModel.extractionStatus.collectAsState()
     val extractionResult by viewModel.extractionResult.collectAsState()
@@ -135,16 +149,20 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         searchHistory = searchHistory,
                         onClearHistory = viewModel::clearSearchHistory,
                         savedSites = savedSites,
+                        downloadSettings = downloadSettings,
                         onOpenSiteBrowser = { site -> activeBrowserSite = site },
                         onAddCustomSite = viewModel::addCustomSite,
                         onRemoveCustomSite = viewModel::removeCustomSite,
-                        onOpenStatusSaver = { showStatusSaver = true }
+                        onOpenStatusSaver = { showStatusSaver = true },
+                        onOpenDownloadSettings = { showDownloadSettings = true }
                     )
 
                     1 -> DownloadsScreen(
                         downloads = downloads,
                         isQueuePaused = isQueuePaused,
+                        lowStorageBanner = lowStorageBanner,
                         onToggleQueuePause = viewModel.downloadCoordinator::toggleQueuePaused,
+                        onResumeLowStorage = viewModel::resumeFromLowStorage,
                         onCancel = viewModel.downloadCoordinator::cancelTask,
                         onRetry = viewModel.downloadCoordinator::retryTask,
                         onDelete = viewModel.downloadCoordinator::deleteTaskRecord,
@@ -158,6 +176,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         engineVersion = engineVersion,
                         isUpdatingEngine = isUpdatingEngine,
                         downloadSettings = downloadSettings,
+                        onUpdateSettings = viewModel::updateDownloadSettings,
                         onOpenDownloadSettings = { showDownloadSettings = true },
                         onOpenStatusSaver = { showStatusSaver = true },
                         onUpdateEngine = viewModel::updateYtDlpEngine
@@ -196,37 +215,84 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 }
             }
 
-            // Extracting Progress Overlay (Rendered Above Platform Window)
+            // Extracting Progress Overlay — Design L5 (Dual Neon Ring + Deep Scrim + Rich Opaque Frost)
             if (isExtracting) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .clickable(enabled = false, onClick = {}),
+                        .background(Color(0xFF04070E).copy(alpha = 0.84f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    GlassCard(
-                        cornerRadius = 22.dp,
-                        fillAlpha = 0.16f,
-                        borderAccent = GlassPalette.ElectricCyan
+                    val modalShape = RoundedCornerShape(26.dp)
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = 28.dp)
+                            .widthIn(min = 264.dp, max = 326.dp)
+                            .clip(modalShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF161F34).copy(alpha = 0.97f),
+                                        Color(0xFF0B1120).copy(alpha = 0.98f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        GlassPalette.NeonViolet.copy(alpha = 0.72f),
+                                        GlassPalette.ElectricCyan.copy(alpha = 0.55f),
+                                        GlassPalette.AzureBlue.copy(alpha = 0.48f)
+                                    )
+                                ),
+                                shape = modalShape
+                            )
+                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = GlassPalette.ElectricCyan,
-                                strokeWidth = 3.dp
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
+                        DualOrbitalLoader()
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = AppConstants.APP_NAME,
+                            color = GlassPalette.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = extractionStatus,
+                            color = Color(0xFFCBD5E1),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Finding real MP4, WebM & MP3 streams...",
+                            color = GlassPalette.TextSecondary,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(GlassPalette.CoralAccent.copy(alpha = 0.16f))
+                                .border(1.dp, GlassPalette.CoralAccent.copy(alpha = 0.45f), CircleShape)
+                                .clickable(onClick = viewModel::cancelExtraction)
+                                .padding(horizontal = 18.dp, vertical = 7.dp)
+                        ) {
                             Text(
-                                text = extractionStatus,
-                                color = GlassPalette.TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "4K / 1080p MP4 • MP3 / M4A • Playlists",
-                                color = GlassPalette.TextSecondary,
-                                fontSize = 12.sp
+                                text = "Cancel",
+                                color = GlassPalette.CoralAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -459,6 +525,68 @@ private fun DockNavItem(
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun DualOrbitalLoader(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "l5_orbital")
+    val outerAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing)
+        ),
+        label = "outer_angle"
+    )
+    val innerAngle by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = LinearEasing)
+        ),
+        label = "inner_angle"
+    )
+
+    Canvas(modifier = modifier.size(52.dp)) {
+        val outerStroke = 3.dp.toPx()
+        val innerStroke = 2.5.dp.toPx()
+
+        drawCircle(
+            color = GlassPalette.ElectricCyan.copy(alpha = 0.10f),
+            radius = size.minDimension / 2f
+        )
+
+        drawCircle(
+            color = Color.White.copy(alpha = 0.08f),
+            radius = (size.minDimension - outerStroke) / 2f,
+            style = Stroke(width = outerStroke)
+        )
+
+        drawArc(
+            brush = Brush.sweepGradient(
+                listOf(GlassPalette.ElectricCyan, GlassPalette.AzureBlue, GlassPalette.ElectricCyan)
+            ),
+            startAngle = outerAngle,
+            sweepAngle = 225f,
+            useCenter = false,
+            topLeft = Offset(outerStroke / 2f, outerStroke / 2f),
+            size = Size(size.width - outerStroke, size.height - outerStroke),
+            style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+        )
+
+        val inset = 11.dp.toPx()
+        drawArc(
+            brush = Brush.sweepGradient(
+                listOf(GlassPalette.NeonViolet, GlassPalette.ElectricCyan, GlassPalette.NeonViolet)
+            ),
+            startAngle = innerAngle,
+            sweepAngle = 210f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - inset * 2f, size.height - inset * 2f),
+            style = Stroke(width = innerStroke, cap = StrokeCap.Round)
         )
     }
 }

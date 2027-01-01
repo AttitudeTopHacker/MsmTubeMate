@@ -407,3 +407,64 @@ private fun TikTokBrandLogo(size: Dp, modifier: Modifier = Modifier) {
         drawNote(0f, 0f, Color.White)
     }
 }
+
+@Composable
+fun GitHubOctocatMark(
+    size: Dp = 24.dp,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+
+        // Octocat silhouette (head, pointed ears, shoulder torso, and curling left tail)
+        val catPath = Path().apply {
+            // Left ear peak -> top head -> right ear peak
+            moveTo(w * 0.27f, h * 0.16f)
+            quadraticTo(w * 0.36f, h * 0.19f, w * 0.42f, h * 0.26f)
+            quadraticTo(w * 0.50f, h * 0.23f, w * 0.58f, h * 0.26f)
+            quadraticTo(w * 0.64f, h * 0.19f, w * 0.73f, h * 0.16f)
+            // Right ear -> cheek -> jaw
+            quadraticTo(w * 0.79f, h * 0.27f, w * 0.76f, h * 0.37f)
+            cubicTo(
+                w * 0.85f, h * 0.48f,
+                w * 0.82f, h * 0.65f,
+                w * 0.63f, h * 0.70f
+            )
+            // Right torso to bottom
+            cubicTo(
+                w * 0.67f, h * 0.76f,
+                w * 0.66f, h * 0.85f,
+                w * 0.66f, h * 0.94f
+            )
+            lineTo(w * 0.36f, h * 0.94f)
+            // Left torso + curling tail on left side
+            lineTo(w * 0.36f, h * 0.83f)
+            cubicTo(
+                w * 0.25f, h * 0.86f,
+                w * 0.18f, h * 0.76f,
+                w * 0.13f, h * 0.71f
+            )
+            cubicTo(
+                w * 0.18f, h * 0.70f,
+                w * 0.23f, h * 0.76f,
+                w * 0.29f, h * 0.77f
+            )
+            cubicTo(
+                w * 0.33f, h * 0.78f,
+                w * 0.36f, h * 0.74f,
+                w * 0.37f, h * 0.70f
+            )
+            // Left jaw -> cheek -> back to left ear
+            cubicTo(
+                w * 0.18f, h * 0.65f,
+                w * 0.15f, h * 0.48f,
+                w * 0.24f, h * 0.37f
+            )
+            quadraticTo(w * 0.21f, h * 0.27f, w * 0.27f, h * 0.16f)
+            close()
+        }
+        drawPath(path = catPath, color = tint)
+    }
+}

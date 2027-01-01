@@ -22,8 +22,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 object DirectMediaDownloader {
 
+    class LowStoragePauseException(val freeMb: Long) : IllegalStateException("Low storage: $freeMb MB left")
+
     private const val BUFFER_BYTES = 64 * 1024
     private const val CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB GoogleVideo range chunks
+    private const val STORAGE_CHECK_STEP_BYTES = 10L * 1024L * 1024L // Only 1 StatFs syscall per 10 MB
     private const val MULTI_CONN_MIN_BYTES = 4L * 1024L * 1024L
     private const val CONCURRENT_CHUNKS = 3
     private const val DEFAULT_UA =
@@ -35,6 +38,7 @@ object DirectMediaDownloader {
         stagingDir: File,
         safeTitle: String,
         isCanceled: () -> Boolean,
+        checkLowStorageMb: (() -> Long?)? = null,
         onProgress: (
             progress01: Float,
             downloadedBytes: Long,
@@ -55,7 +59,8 @@ object DirectMediaDownloader {
                 url = audioUrl,
                 userAgent = ua,
                 destFile = rawAudio,
-                isCanceled = isCanceled
+                isCanceled = isCanceled,
+                checkLowStorageMb = checkLowStorageMb
             ) { pct, done, total, speed, eta ->
                 onProgress((pct * 0.88f).coerceIn(0.03f, 0.88f), done, total, speed, eta, "Downloading audio")
             }
@@ -112,7 +117,8 @@ object DirectMediaDownloader {
                 url = videoUrl,
                 userAgent = ua,
                 destFile = outCombined,
-                isCanceled = isCanceled
+                isCanceled = isCanceled,
+                checkLowStorageMb = checkLowStorageMb
             ) { pct, done, total, speed, eta ->
                 onProgress(pct.coerceIn(0.03f, 0.98f), done, total, speed, eta, "Downloading video")
             }
@@ -140,7 +146,8 @@ object DirectMediaDownloader {
             url = videoUrl,
             userAgent = ua,
             destFile = videoPart,
-            isCanceled = isCanceled
+            isCanceled = isCanceled,
+            checkLowStorageMb = checkLowStorageMb
         ) { pct, done, total, speed, eta ->
             onProgress((0.03f + pct * 0.75f).coerceIn(0.03f, 0.78f), done, total, speed, eta, "Downloading video")
         }
@@ -150,9 +157,10 @@ object DirectMediaDownloader {
             url = audioUrl,
             userAgent = ua,
             destFile = audioPart,
-            isCanceled = isCanceled
+            isCanceled = isCanceled,
+            checkLowStorageMb = checkLowStorageMb
         ) { pct, done, total, speed, eta ->
-            val combinedTotal = if (total > 0L) videoBytes + total else 0L
+            val combinedTotal = if (total > 0L) videoBytes + total else videoBytes
             onProgress(
                 (0.78f + pct * 0.14f).coerceIn(0.78f, 0.92f),
                 videoBytes + done,
@@ -222,30 +230,45 @@ object DirectMediaDownloader {
         userAgent: String,
         destFile: File,
         isCanceled: () -> Boolean,
+        checkLowStorageMb: (() -> Long?)? = null,
         onProgress: (pct01: Float, downloadedBytes: Long, totalBytes: Long, speedText: String, etaSeconds: Long) -> Unit
     ) {
         destFile.parentFile?.mkdirs()
         if (destFile.exists()) destFile.delete()
 
         val startMs = System.currentTimeMillis()
-        val lastEmitMs = AtomicLong(0L)
+        val emitLock = Any()
+        var lastEmitMs = 0L
+        var lastEmittedBytes = 0L
+        var nextStorageCheckBytes = STORAGE_CHECK_STEP_BYTES
         val downloaded = AtomicLong(0L)
 
         fun emitStats(totalBytes: Long, force: Boolean = false) {
-            val now = System.currentTimeMillis()
-            val prev = lastEmitMs.get()
-            if (!force && now - prev < 180L) return
-            if (!force && !lastEmitMs.compareAndSet(prev, now)) return
+            synchronized(emitLock) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastEmitMs < 180L) return
+                val done = downloaded.get()
+                if (!force && done < lastEmittedBytes) return
+                lastEmitMs = now
+                lastEmittedBytes = done
 
-            val done = downloaded.get()
-            val elapsedSec = maxOf(0.25, (now - startMs) / 1000.0)
-            val bytesPerSec = done.toDouble() / elapsedSec
-            val speedText = if (done > 32 * 1024L) formatTransferSpeed(bytesPerSec) else ""
-            val pct = if (totalBytes > 0L) (done.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0.35f
-            val eta = if (totalBytes > 0L && bytesPerSec > 2048.0) {
-                ((totalBytes - done).coerceAtLeast(0L) / bytesPerSec).toLong().coerceAtLeast(1L)
-            } else -1L
-            onProgress(pct, done, maxOf(0L, totalBytes), speedText, eta)
+                if (!force && checkLowStorageMb != null && done >= nextStorageCheckBytes) {
+                    nextStorageCheckBytes = done + STORAGE_CHECK_STEP_BYTES
+                    val lowFreeMb = checkLowStorageMb.invoke()
+                    if (lowFreeMb != null) {
+                        throw LowStoragePauseException(lowFreeMb)
+                    }
+                }
+
+                val elapsedSec = maxOf(0.25, (now - startMs) / 1000.0)
+                val bytesPerSec = done.toDouble() / elapsedSec
+                val speedText = if (done > 32 * 1024L) formatTransferSpeed(bytesPerSec) else ""
+                val pct = if (totalBytes > 0L) (done.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0.35f
+                val eta = if (totalBytes > 0L && bytesPerSec > 2048.0) {
+                    ((totalBytes - done).coerceAtLeast(0L) / bytesPerSec).toLong().coerceAtLeast(1L)
+                } else -1L
+                onProgress(pct, done, maxOf(0L, totalBytes), speedText, eta)
+            }
         }
 
         // Probe and stream Chunk 0 immediately with 2MB Range header so GoogleVideo avoids un-ranged throttle
@@ -446,6 +469,7 @@ object DirectMediaDownloader {
     }
 
     private fun isNonRetryableHttp(t: Throwable): Boolean {
+        if (t is LowStoragePauseException) return true
         val msg = t.message.orEmpty()
         return "HTTP 401" in msg || "HTTP 403" in msg || "HTTP 404" in msg || "HTTP 410" in msg || "HTTP 429" in msg
     }

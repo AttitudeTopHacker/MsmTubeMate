@@ -34,6 +34,24 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x gradlew
 
+      - name: Configure Persistent Release Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=${{ github.workspace }}/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "::notice::Using persistent Release Keystore for seamless updates."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret missing; falling back to ephemeral debug keystore (updates may conflict!)."
+          fi
+
       - name: Bundle arm64-v8a libc++_shared.so for FFmpeg
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a
@@ -62,6 +80,10 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/MsmTubeMate-arm64-v8a-release.apk
 
+      - name: Cleanup Temporary Keystore File
+        if: always()
+        run: rm -f "${{ github.workspace }}/release.jks"
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -89,11 +111,13 @@ jobs:
 
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
-              "### What's Included\n"
-              "- **Compact UC-Style Download Cards (`5E-3`)**: Live downloaded/max MB, speed pill, `%` with glowing tip dot, and clean human statuses\n"
-              "- **Clean Merging & Preparing States**: Removed raw console/CLI text from progress cards\n"
-              "- **Multi-Chunk Range Downloader + Bundled `libc++_shared.so`** for fast, lag-free `arm64-v8a` playback\n"
-              "- **Real Video Format & Codec Detection** (H.264 MP4, VP9 WebM, HEVC, AV1) & **Playlist Quality Cap**"
+              "### What's New in Msm TubeMate " + tag + "\n"
+              "- **H2 Bento Glass Default Main Page + H3 StreamHub Theme Switcher**: Asymmetric quick-launch bento (`YouTube App`, `WA Status`, `1-Tap Paste`, social dock) with `H3` feed option in Settings\n"
+              "- **Signature App Icon + SP3 Equalizer Splash**: Prism Play-Drop Glass icon, dual soundwave bars & animated shimmer `ORG: msm.movin 2022`\n"
+              "- **Design L5 Orbital Loader & Settings GitHub Card**: Clean center fetching overlay with Cancel button + always-visible `@AttitudeTopHacker` developer card in Settings\n"
+              "- **Storage Guard (`500 MB / 1 GB / 2 GB`)**: Zero-lag auto-pause on low storage (`S2` top amber banner) with automatic resume on foreground return & file deletion\n"
+              "- **1000+ Track Playlists, Monotonic Progress & Offline Auto-Recovery**: Fixed 25-track playlist limit, eliminated %/MB backward jumps, friendly offline messages & custom `1–10` concurrency (default `2`)\n"
+              "- **Clean YouTube Browser & Startup Storage Permissions + Persistent Signing Keystore**: Full-width 16:9 `/watch` player + fullscreen, runtime storage permission prompt, and seamless future APK updates"
           )
 
           def api(url, method="GET", payload=None):

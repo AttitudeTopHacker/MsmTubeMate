@@ -124,9 +124,16 @@ data class DownloadSettings(
     val defaultVideoQuality: String = "ASK",
     val defaultAudioFormat: String = "ASK",
     val maxConcurrentDownloads: Int = 2,
+    val minFreeStorageMb: Int = 500, // 0 = Off, 500 MB default, 1024 = 1 GB, 2048 = 2 GB
     val wifiOnly: Boolean = false,
     val fastFragmentDownload: Boolean = true,
-    val autoDetectClipboard: Boolean = true
+    val autoDetectClipboard: Boolean = true,
+    val homeLayoutStyle: String = "H2" // "H2" = Bento Glass (Default), "H3" = StreamHub Feed
+)
+
+data class LowStorageBannerState(
+    val freeMb: Long,
+    val thresholdMb: Int
 )
 
 data class StatusItem(

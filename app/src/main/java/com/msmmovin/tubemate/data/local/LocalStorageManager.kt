@@ -33,9 +33,11 @@ class LocalStorageManager(private val context: Context) {
         private val KEY_DEFAULT_VIDEO_QUALITY = stringPreferencesKey("default_video_quality")
         private val KEY_DEFAULT_AUDIO_FORMAT = stringPreferencesKey("default_audio_format")
         private val KEY_MAX_CONCURRENT = intPreferencesKey("max_concurrent_downloads")
+        private val KEY_MIN_FREE_STORAGE_MB = intPreferencesKey("min_free_storage_mb")
         private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         private val KEY_FAST_FRAGMENT = booleanPreferencesKey("fast_fragment_download")
         private val KEY_AUTO_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
+        private val KEY_HOME_LAYOUT_STYLE = stringPreferencesKey("home_layout_style")
         private val KEY_WA_TREE_URI = stringPreferencesKey("wa_tree_uri")
         private val KEY_WAB_TREE_URI = stringPreferencesKey("wab_tree_uri")
         private val KEY_LAST_YTDLP_UPDATE = longPreferencesKey("last_ytdlp_update_ms")
@@ -63,14 +65,20 @@ class LocalStorageManager(private val context: Context) {
         decodeDownloads(prefs[KEY_DOWNLOAD_HISTORY])
     }
 
+    private fun normalizeHomeLayout(raw: String?): String {
+        return if (raw == "H3") "H3" else "H2"
+    }
+
     val downloadSettingsFlow: Flow<DownloadSettings> = context.dataStore.data.map { prefs ->
         DownloadSettings(
             defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY] ?: "ASK",
             defaultAudioFormat = prefs[KEY_DEFAULT_AUDIO_FORMAT] ?: "ASK",
-            maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 3),
+            maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 10),
+            minFreeStorageMb = (prefs[KEY_MIN_FREE_STORAGE_MB] ?: 500).coerceIn(0, 4096),
             wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
             fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
-            autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true
+            autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true,
+            homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_STYLE])
         )
     }
 
@@ -89,18 +97,22 @@ class LocalStorageManager(private val context: Context) {
             val current = DownloadSettings(
                 defaultVideoQuality = prefs[KEY_DEFAULT_VIDEO_QUALITY] ?: "ASK",
                 defaultAudioFormat = prefs[KEY_DEFAULT_AUDIO_FORMAT] ?: "ASK",
-                maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 3),
+                maxConcurrentDownloads = (prefs[KEY_MAX_CONCURRENT] ?: 2).coerceIn(1, 10),
+                minFreeStorageMb = (prefs[KEY_MIN_FREE_STORAGE_MB] ?: 500).coerceIn(0, 4096),
                 wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
                 fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
-                autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true
+                autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true,
+                homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_STYLE])
             )
             val updated = transform(current)
             prefs[KEY_DEFAULT_VIDEO_QUALITY] = updated.defaultVideoQuality
             prefs[KEY_DEFAULT_AUDIO_FORMAT] = updated.defaultAudioFormat
-            prefs[KEY_MAX_CONCURRENT] = updated.maxConcurrentDownloads.coerceIn(1, 3)
+            prefs[KEY_MAX_CONCURRENT] = updated.maxConcurrentDownloads.coerceIn(1, 10)
+            prefs[KEY_MIN_FREE_STORAGE_MB] = updated.minFreeStorageMb.coerceIn(0, 4096)
             prefs[KEY_WIFI_ONLY] = updated.wifiOnly
             prefs[KEY_FAST_FRAGMENT] = updated.fastFragmentDownload
             prefs[KEY_AUTO_CLIPBOARD] = updated.autoDetectClipboard
+            prefs[KEY_HOME_LAYOUT_STYLE] = normalizeHomeLayout(updated.homeLayoutStyle)
         }
     }
 

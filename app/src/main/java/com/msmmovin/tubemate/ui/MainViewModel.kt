@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.msmmovin.tubemate.MsmTubeMateApp
 import com.msmmovin.tubemate.data.model.DownloadItem
 import com.msmmovin.tubemate.data.model.DownloadSettings
+import com.msmmovin.tubemate.data.model.LowStorageBannerState
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
@@ -15,11 +16,13 @@ import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -32,6 +35,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val downloads: StateFlow<List<DownloadItem>> = downloadCoordinator.downloads
     val isQueuePaused: StateFlow<Boolean> = downloadCoordinator.isQueuePaused
+    val lowStorageBanner: StateFlow<LowStorageBannerState?> = downloadCoordinator.lowStorageBanner
 
     val searchHistory: StateFlow<List<String>> = storageManager.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -77,6 +81,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastFailedUrl: String? = null
     private var lastFailedPlaylistFlag: Boolean = false
+    private var extractJob: Job? = null
 
     private val _engineVersion = MutableStateFlow("Checking...")
     val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
@@ -165,7 +170,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun extractUrl(url: String, forcePlaylist: Boolean = false) {
-        viewModelScope.launch {
+        extractJob?.cancel()
+        extractJob = viewModelScope.launch {
             _clipboardUrl.value = null
             _extractionError.value = null
             _extractionStatus.value = if (forcePlaylist) {
@@ -177,27 +183,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastFailedUrl = url
             lastFailedPlaylistFlag = forcePlaylist
             _isExtracting.value = true
-            val res = ytDlpEngine.extractMedia(
-                rawInput = url,
-                forcePlaylist = forcePlaylist,
-                onStatus = { status -> _extractionStatus.value = status }
-            )
-            _isExtracting.value = false
-            res.fold(
-                onSuccess = { result ->
-                    _extractionResult.value = result
-                },
-                onFailure = { err ->
-                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "Extraction failed"
-                    _extractionError.value = detail
-                    Toast.makeText(
-                        app,
-                        "Could not extract media: ${detail.take(80)}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            )
+            try {
+                val res = ytDlpEngine.extractMedia(
+                    rawInput = url,
+                    forcePlaylist = forcePlaylist,
+                    onStatus = { status -> _extractionStatus.value = status }
+                )
+                if (!isActive) return@launch
+                res.fold(
+                    onSuccess = { result ->
+                        _extractionResult.value = result
+                    },
+                    onFailure = { err ->
+                        val detail = err.message?.takeIf { it.isNotBlank() } ?: "Extraction failed"
+                        _extractionError.value = detail
+                        Toast.makeText(
+                            app,
+                            "Could not extract media: ${detail.take(80)}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            } finally {
+                _isExtracting.value = false
+            }
         }
+    }
+
+    fun cancelExtraction() {
+        extractJob?.cancel()
+        extractJob = null
+        _isExtracting.value = false
     }
 
     fun dismissExtractionError() {
@@ -259,6 +275,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             storageManager.updateDownloadSettings(transform)
             downloadCoordinator.notifySettingsChanged()
+        }
+    }
+
+    fun resumeFromLowStorage() {
+        downloadCoordinator.resumeCheckingStorage { freeMb, thresholdMb ->
+            Toast.makeText(
+                app,
+                "Only $freeMb MB free (need $thresholdMb MB). Delete files or lower limit in Settings.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun onAppForegrounded() {
+        downloadCoordinator.recheckStorageIfPaused { freeMb ->
+            Toast.makeText(
+                app,
+                "Storage freed ($freeMb MB available) — Resuming downloads!",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 

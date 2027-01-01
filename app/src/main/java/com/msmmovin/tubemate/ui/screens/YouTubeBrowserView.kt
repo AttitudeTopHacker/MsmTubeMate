@@ -2,12 +2,16 @@ package com.msmmovin.tubemate.ui.screens
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.msmmovin.tubemate.data.model.SavedSite
-import com.msmmovin.tubemate.ui.components.PlatformLogoBadge
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import java.net.URI
@@ -70,12 +73,37 @@ private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
 
 private const val YT_NAV_HOOK_JS = """
     (function() {
+        var applyPlayerLayout = function() {
+            try {
+                var styleId = 'msm-yt-player-fix';
+                var style = document.getElementById(styleId);
+                if (!style && document.head) {
+                    style = document.createElement('style');
+                    style.id = styleId;
+                    document.head.appendChild(style);
+                }
+                if (!style) return;
+                var isWatch = window.location.pathname && window.location.pathname.indexOf('/watch') === 0;
+                if (isWatch) {
+                    style.textContent = [
+                        '#player-container-id, .player-container, ytm-player { width: 100% !important; max-width: 100vw !important; aspect-ratio: 16 / 9 !important; height: auto !important; max-height: 28vh !important; background: #000 !important; }',
+                        '#player, #movie_player, .html5-video-player, .html5-video-container { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
+                        '#movie_player video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }'
+                    ].join('\n');
+                } else {
+                    style.textContent = '';
+                }
+            } catch (e) {}
+        };
+        applyPlayerLayout();
+
         if (window.__msmHookInstalled) {
             if (window.MsmYtBridge) { window.MsmYtBridge.onUrlChanged(window.location.href); }
             return;
         }
         window.__msmHookInstalled = true;
         var notify = function() {
+            applyPlayerLayout();
             try {
                 if (window.MsmYtBridge) {
                     window.MsmYtBridge.onUrlChanged(window.location.href);
@@ -139,22 +167,34 @@ fun InAppSiteBrowserWindow(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val siteTitle = site.name
     val homeUrl = remember(site.url) { normalizeBrowserStartUrl(site.url) }
     var currentUrl by remember(homeUrl) { mutableStateOf(homeUrl) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val webView = remember(homeUrl) {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.parseColor("#090D16"))
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(this@apply, true)
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 loadWithOverviewMode = true
                 useWideViewPort = true
+                builtInZoomControls = false
+                displayZoomControls = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                // Strip WebView marker so YouTube serves real mobile Chrome player UI
+                userAgentString = WebSettings.getDefaultUserAgent(context)
+                    .replace("; wv)", ")")
+                    .replace("Version/4.0 ", "")
             }
             addJavascriptInterface(
                 object {
@@ -173,6 +213,19 @@ fun InAppSiteBrowserWindow(
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     loadProgress = newProgress
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) return
+                    customViewCallback?.onCustomViewHidden()
+                    customFullscreenView = view
+                    customViewCallback = callback
+                }
+
+                override fun onHideCustomView() {
+                    customViewCallback?.onCustomViewHidden()
+                    customViewCallback = null
+                    customFullscreenView = null
                 }
             }
             webViewClient = object : WebViewClient() {
@@ -206,15 +259,22 @@ fun InAppSiteBrowserWindow(
 
     DisposableEffect(webView) {
         onDispose {
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+            customFullscreenView = null
             webView.destroy()
         }
     }
 
     BackHandler {
-        if (webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            onClose()
+        when {
+            customFullscreenView != null -> {
+                customViewCallback?.onCustomViewHidden()
+                customViewCallback = null
+                customFullscreenView = null
+            }
+            webView.canGoBack() -> webView.goBack()
+            else -> onClose()
         }
     }
 
@@ -224,58 +284,39 @@ fun InAppSiteBrowserWindow(
     val isOtherDownloadablePage = !isVideoPage && !isPurePlaylist && isDeepNonYouTubeMediaUrl(currentUrl)
     val showDownloadFab = isVideoPage || isPurePlaylist || isOtherDownloadablePage
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(GlassPalette.DeepMidnight)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        // Frosted Window Header Bar
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(GlassPalette.ModalSurface.copy(alpha = 0.96f))
-                .border(1.dp, Color.White.copy(alpha = 0.10f))
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(36.dp)
+            // Minimal Slim Control Bar (No site title or raw URL clutter)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(GlassPalette.ModalSurface.copy(alpha = 0.94f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close Window",
-                    tint = GlassPalette.TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close Window",
+                        tint = GlassPalette.TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
 
-            PlatformLogoBadge(
-                site = site,
-                size = 30.dp
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = siteTitle,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = GlassPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = currentUrl,
-                    fontSize = 10.sp,
-                    color = GlassPalette.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                Spacer(modifier = Modifier.weight(1f))
 
             if (activeDownloadCount > 0) {
                 Row(
@@ -437,6 +478,27 @@ fun InAppSiteBrowserWindow(
                     }
                 }
             }
+        }
+        }
+
+        // Fullscreen WebView Video Overlay (onShowCustomView)
+        customFullscreenView?.let { fsView ->
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        addView(
+                            fsView,
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }

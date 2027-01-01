@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Environment
+import android.os.StatFs
 import androidx.core.content.FileProvider
 import com.msmmovin.tubemate.config.AppConstants
 import java.io.File
@@ -61,6 +62,22 @@ object UrlAndFileUtils {
         val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    fun isNetworkConnected(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    fun getAvailableStorageMb(context: Context): Long {
+        return runCatching {
+            val target = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: Environment.getDataDirectory()
+            val stat = StatFs(target.absolutePath)
+            stat.availableBytes / (1024L * 1024L)
+        }.getOrDefault(Long.MAX_VALUE)
     }
 
     fun sanitizeFileName(name: String, maxLength: Int = 80): String {
@@ -131,6 +148,21 @@ object UrlAndFileUtils {
         val chooser = Intent.createChooser(intent, "Share ${AppConstants.APP_NAME}")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(chooser)
+    }
+
+    fun openExternalUrl(context: Context, url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            android.widget.Toast.makeText(
+                context,
+                "Could not open browser for $url",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     fun formatBytes(bytes: Long?): String {

@@ -2,6 +2,8 @@ package com.msmmovin.tubemate.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,12 +19,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Videocam
@@ -30,27 +36,33 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.model.DownloadItem
 import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.DownloadStatus
+import com.msmmovin.tubemate.ui.components.GitHubDeveloperProfileCard
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
+import com.msmmovin.tubemate.ui.components.HomeLayoutSelectorCard
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 
@@ -294,32 +306,128 @@ fun DownloadSettingsDialog(
                         }
                     }
 
-                    // Concurrent Download Items
+                    // Concurrent Download Items (Custom 1..10, Default 2)
                     item {
                         GlassCard(
                             modifier = Modifier.fillMaxWidth(),
                             cornerRadius = 18.dp
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Speed,
-                                        contentDescription = null,
-                                        tint = GlassPalette.ElectricCyan,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Max Simultaneous Download Items",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = GlassPalette.TextPrimary
-                                    )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Speed,
+                                            contentDescription = null,
+                                            tint = GlassPalette.ElectricCyan,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Simultaneous Downloads",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GlassPalette.TextPrimary
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(GlassPalette.ElectricCyan.copy(alpha = 0.16f))
+                                            .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${settings.maxConcurrentDownloads} / 10",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GlassPalette.ElectricCyan
+                                        )
+                                    }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(1, 2, 3).forEach { count ->
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                            .clickable(enabled = settings.maxConcurrentDownloads > 1) {
+                                                val next = (settings.maxConcurrentDownloads - 1).coerceIn(1, 10)
+                                                onUpdateSettings { it.copy(maxConcurrentDownloads = next) }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Remove,
+                                            contentDescription = "Decrease",
+                                            tint = if (settings.maxConcurrentDownloads > 1) GlassPalette.TextPrimary else GlassPalette.TextMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+
+                                    Slider(
+                                        value = settings.maxConcurrentDownloads.toFloat(),
+                                        onValueChange = { raw ->
+                                            val snapped = raw.roundToInt().coerceIn(1, 10)
+                                            if (snapped != settings.maxConcurrentDownloads) {
+                                                onUpdateSettings { it.copy(maxConcurrentDownloads = snapped) }
+                                            }
+                                        },
+                                        valueRange = 1f..10f,
+                                        steps = 8,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = GlassPalette.ElectricCyan,
+                                            activeTrackColor = GlassPalette.ElectricCyan,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.14f),
+                                            activeTickColor = Color.Transparent,
+                                            inactiveTickColor = Color.Transparent
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                                            .clickable(enabled = settings.maxConcurrentDownloads < 10) {
+                                                val next = (settings.maxConcurrentDownloads + 1).coerceIn(1, 10)
+                                                onUpdateSettings { it.copy(maxConcurrentDownloads = next) }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Increase",
+                                            tint = if (settings.maxConcurrentDownloads < 10) GlassPalette.TextPrimary else GlassPalette.TextMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(1, 2, 3, 5, 8, 10).forEach { count ->
                                         GlassChip(
-                                            label = if (count == 1) "1 (Strict Series)" else "$count Tasks",
+                                            label = when (count) {
+                                                1 -> "1 (Strict)"
+                                                2 -> "2 (Default)"
+                                                else -> "$count"
+                                            },
                                             selected = settings.maxConcurrentDownloads == count,
                                             onClick = {
                                                 onUpdateSettings { it.copy(maxConcurrentDownloads = count) }
@@ -328,7 +436,59 @@ fun DownloadSettingsDialog(
                                     }
                                 }
                                 Text(
-                                    text = "Use 1 for strict one-by-one completion; 2–3 starts queued items in strict FIFO series order.",
+                                    text = "Default is 2. Customize from 1 to 10 simultaneous tasks while keeping strict series queue order.",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.TextMuted
+                                )
+                            }
+                        }
+                    }
+
+                    // Storage Guard (Auto-Pause on Low Free Space)
+                    item {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = GlassPalette.AmberWarning,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Storage Guard (Auto-Pause)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GlassPalette.TextPrimary
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Off",
+                                        500 to "500 MB (Default)",
+                                        1024 to "1 GB",
+                                        2048 to "2 GB"
+                                    ).forEach { (limitMb, label) ->
+                                        GlassChip(
+                                            label = label,
+                                            selected = settings.minFreeStorageMb == limitMb,
+                                            onClick = {
+                                                onUpdateSettings { it.copy(minFreeStorageMb = limitMb) }
+                                            }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Checks once per 10 MB written & via OS storage alert (zero lag) and pauses queue if phone free space drops below limit.",
                                     fontSize = 11.sp,
                                     color = GlassPalette.TextMuted
                                 )
@@ -374,6 +534,21 @@ fun DownloadSettingsDialog(
                                 )
                             }
                         }
+                    }
+
+                    // Main Page UI Switcher (H2 Default / H3 StreamHub)
+                    item {
+                        HomeLayoutSelectorCard(
+                            selectedStyle = settings.homeLayoutStyle,
+                            onSelectStyle = { style ->
+                                onUpdateSettings { it.copy(homeLayoutStyle = style) }
+                            }
+                        )
+                    }
+
+                    // Developer GitHub Profile Card (Always Visible in Settings)
+                    item {
+                        GitHubDeveloperProfileCard()
                     }
                 }
             }
