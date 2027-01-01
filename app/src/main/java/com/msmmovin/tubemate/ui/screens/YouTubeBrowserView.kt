@@ -176,11 +176,12 @@ fun InAppSiteBrowserWindow(
 
     val webView = remember(homeUrl) {
         WebView(context).apply {
+            val targetWebView = this
             setBackgroundColor(android.graphics.Color.parseColor("#090D16"))
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
-                setAcceptThirdPartyCookies(this@apply, true)
+                setAcceptThirdPartyCookies(targetWebView, true)
             }
             settings.apply {
                 javaScriptEnabled = true
