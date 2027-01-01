@@ -86,9 +86,9 @@ data class SearchResultItem(
 
 enum class DownloadStatus(val label: String) {
     QUEUED("Queued"),
-    EXTRACTING("Extracting stream..."),
+    EXTRACTING("Preparing stream..."),
     DOWNLOADING("Downloading"),
-    MERGING("Merging A/V..."),
+    MERGING("Merging Video & Audio..."),
     COMPLETED("Completed"),
     FAILED("Failed"),
     CANCELED("Canceled")
@@ -107,6 +107,9 @@ data class DownloadItem(
     val status: DownloadStatus = DownloadStatus.QUEUED,
     val progress: Float = 0f,
     val etaSeconds: Long = -1L,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedText: String = "",
     val statusDetail: String = "",
     val fileSizeBytes: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),

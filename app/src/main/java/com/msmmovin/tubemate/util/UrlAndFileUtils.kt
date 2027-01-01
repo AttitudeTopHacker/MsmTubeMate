@@ -166,4 +166,31 @@ object UrlAndFileUtils {
             else -> "$views views"
         }
     }
+
+    fun formatProgressBytesRatio(downloadedBytes: Long, totalBytes: Long): String {
+        if (totalBytes <= 0L && downloadedBytes <= 0L) return ""
+        if (totalBytes <= 0L) return formatBytes(downloadedBytes)
+        val clampedDone = downloadedBytes.coerceIn(0L, totalBytes)
+        val gb = 1024.0 * 1024.0 * 1024.0
+        val mb = 1024.0 * 1024.0
+        val kb = 1024.0
+        return when {
+            totalBytes >= gb -> String.format(Locale.US, "%.2f / %.2f GB", clampedDone / gb, totalBytes / gb)
+            totalBytes >= mb -> String.format(Locale.US, "%.1f / %.1f MB", clampedDone / mb, totalBytes / mb)
+            else -> String.format(Locale.US, "%.0f / %.0f KB", clampedDone / kb, maxOf(1.0, totalBytes / kb))
+        }
+    }
+
+    fun formatCompactEta(etaSeconds: Long): String {
+        if (etaSeconds <= 0L) return ""
+        val mins = etaSeconds / 60L
+        val secs = etaSeconds % 60L
+        val hrs = mins / 60L
+        val remMins = mins % 60L
+        return when {
+            hrs > 0L -> "${hrs}h ${remMins}m left"
+            mins > 0L -> "${mins}m ${secs}s left"
+            else -> "${secs}s left"
+        }
+    }
 }

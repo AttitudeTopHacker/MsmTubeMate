@@ -188,8 +188,12 @@ class DownloadCoordinator(
                     updateTask(nextTask.id) {
                         it.copy(
                             status = DownloadStatus.EXTRACTING,
-                            statusDetail = if (it.playlistIndex > 0) "Starting #${it.playlistIndex}..." else "Preparing stream...",
-                            progress = 0.02f
+                            statusDetail = if (it.playlistIndex > 0) "Preparing #${it.playlistIndex}..." else "Preparing stream...",
+                            progress = 0f,
+                            downloadedBytes = 0L,
+                            totalBytes = 0L,
+                            speedText = "",
+                            etaSeconds = -1L
                         )
                     }
                     running++
@@ -264,8 +268,8 @@ class DownloadCoordinator(
                         isCanceled = {
                             _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
                         }
-                    ) { progress, eta, detail ->
-                        val isMerging = "Merging" in detail || "Converting" in detail
+                    ) { progress, doneBytes, totalBytes, speed, eta, stage ->
+                        val isMerging = "Merging" in stage || "Converting" in stage
                         updateTask(taskId) {
                             if (it.status == DownloadStatus.CANCELED) {
                                 it
@@ -274,7 +278,10 @@ class DownloadCoordinator(
                                     status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
                                     progress = progress.coerceIn(0.03f, 0.99f),
                                     etaSeconds = eta,
-                                    statusDetail = detail
+                                    downloadedBytes = doneBytes,
+                                    totalBytes = totalBytes,
+                                    speedText = if (isMerging) "" else speed,
+                                    statusDetail = stage
                                 )
                             }
                         }
@@ -290,7 +297,10 @@ class DownloadCoordinator(
                             formatLabel = format.label,
                             status = DownloadStatus.EXTRACTING,
                             etaSeconds = -1L,
-                            statusDetail = "Connecting via engine..."
+                            downloadedBytes = 0L,
+                            totalBytes = 0L,
+                            speedText = "",
+                            statusDetail = "Preparing stream..."
                         )
                     }
                 }
@@ -315,16 +325,40 @@ class DownloadCoordinator(
                     val lowerLine = line.lowercase()
                     val isMerging = "ffmpeg" in lowerLine ||
                         "merging" in lowerLine ||
-                        "extractaudio" in lowerLine
+                        "merger" in lowerLine ||
+                        "fixup" in lowerLine ||
+                        "extractaudio" in lowerLine ||
+                        "postprocess" in lowerLine
                     val hasRealDownloadProgress = progress > 0f || eta > 0L || "[download]" in lowerLine
+                    val metrics = if (hasRealDownloadProgress && !isMerging) {
+                        parseYtDlpMetrics(line, progress, eta)
+                    } else null
+
                     updateTask(taskId) {
                         if (it.status == DownloadStatus.CANCELED) {
                             it
-                        } else if (!isMerging && !hasRealDownloadProgress) {
+                        } else if (isMerging) {
+                            val finalBytes = it.totalBytes.takeIf { b -> b > 0L } ?: it.downloadedBytes
+                            it.copy(
+                                status = DownloadStatus.MERGING,
+                                progress = maxOf(it.progress, 0.94f),
+                                etaSeconds = -1L,
+                                downloadedBytes = finalBytes,
+                                totalBytes = finalBytes,
+                                speedText = "",
+                                statusDetail = if (current.isAudio) "Converting audio..." else "Merging Video & Audio..."
+                            )
+                        } else if (!hasRealDownloadProgress) {
+                            val prepLabel = when {
+                                "info" in lowerLine || "format" in lowerLine -> "Selecting best quality..."
+                                current.isAudio -> "Preparing audio..."
+                                else -> "Preparing video..."
+                            }
                             it.copy(
                                 status = DownloadStatus.EXTRACTING,
                                 etaSeconds = -1L,
-                                statusDetail = line.ifBlank { "Resolving real stream..." }.take(64)
+                                speedText = "",
+                                statusDetail = prepLabel
                             )
                         } else {
                             val nextProgress = if (progress > 0f && progress <= 100f) {
@@ -332,11 +366,19 @@ class DownloadCoordinator(
                             } else {
                                 it.progress
                             }
+                            val nextTotal = metrics?.totalBytes?.takeIf { b -> b > 0L } ?: it.totalBytes
+                            val nextDone = metrics?.downloadedBytes?.takeIf { b -> b > 0L }
+                                ?: if (nextTotal > 0L) (nextTotal * nextProgress).toLong() else it.downloadedBytes
+                            val nextSpeed = metrics?.speedText?.takeIf { s -> s.isNotBlank() } ?: it.speedText
+                            val nextEta = metrics?.etaSeconds?.takeIf { e -> e > 0L } ?: eta
                             it.copy(
-                                status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
+                                status = DownloadStatus.DOWNLOADING,
                                 progress = nextProgress,
-                                etaSeconds = eta,
-                                statusDetail = line.take(64)
+                                etaSeconds = nextEta,
+                                downloadedBytes = nextDone,
+                                totalBytes = nextTotal,
+                                speedText = nextSpeed,
+                                statusDetail = "Downloading"
                             )
                         }
                     }
@@ -378,10 +420,15 @@ class DownloadCoordinator(
             stagingDir.deleteRecursively()
             val wasCanceled = _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
             if (!wasCanceled) {
+                val rawErr = ytDlpEngine.extractCleanError(t)
+                    .replace(Regex("""\[[^\]]+\]\s*"""), "")
+                    .trim()
+                    .ifBlank { "Download failed, tap Retry" }
                 updateTask(taskId) {
                     it.copy(
                         status = DownloadStatus.FAILED,
-                        statusDetail = ytDlpEngine.extractCleanError(t)
+                        speedText = "",
+                        statusDetail = rawErr
                     )
                 }
             }
@@ -440,7 +487,10 @@ class DownloadCoordinator(
                             status = DownloadStatus.QUEUED,
                             progress = 0f,
                             etaSeconds = -1L,
-                            statusDetail = "Retrying in series..."
+                            downloadedBytes = 0L,
+                            totalBytes = 0L,
+                            speedText = "",
+                            statusDetail = "Waiting in queue..."
                         )
                     } else {
                         item
@@ -463,7 +513,10 @@ class DownloadCoordinator(
                 status = DownloadStatus.QUEUED,
                 progress = 0f,
                 etaSeconds = -1L,
-                statusDetail = "Retrying in series..."
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                speedText = "",
+                statusDetail = "Waiting in queue..."
             )
         }
         scope.launch {
@@ -591,5 +644,59 @@ class DownloadCoordinator(
         runCatching {
             ContextCompat.startForegroundService(context, intent)
         }
+    }
+
+    private data class YtDlpMetrics(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val speedText: String,
+        val etaSeconds: Long
+    )
+
+    private fun parseYtDlpMetrics(line: String, progressPct: Float, rawEta: Long): YtDlpMetrics {
+        fun unitToBytes(numStr: String?, unitStr: String?): Long {
+            val v = numStr?.toDoubleOrNull() ?: return 0L
+            return when (unitStr?.lowercase()) {
+                "kib", "kb" -> (v * 1024.0).toLong()
+                "mib", "mb" -> (v * 1024.0 * 1024.0).toLong()
+                "gib", "gb" -> (v * 1024.0 * 1024.0 * 1024.0).toLong()
+                "b" -> v.toLong()
+                else -> 0L
+            }
+        }
+
+        val sizeMatch = Regex("""\bof\s+~?\s*([0-9]+(?:\.[0-9]+)?)\s*(KiB|MiB|GiB|KB|MB|GB|B)\b""", RegexOption.IGNORE_CASE)
+            .find(line)
+        val totalBytes = unitToBytes(sizeMatch?.groupValues?.getOrNull(1), sizeMatch?.groupValues?.getOrNull(2))
+        val downloadedBytes = if (totalBytes > 0L && progressPct > 0f) {
+            (totalBytes * (progressPct / 100f)).toLong().coerceIn(0L, totalBytes)
+        } else 0L
+
+        val speedMatch = Regex("""\bat\s+([0-9]+(?:\.[0-9]+)?)\s*(KiB|MiB|GiB|KB|MB|GB|B)/s\b""", RegexOption.IGNORE_CASE)
+            .find(line)
+        val speedBytes = unitToBytes(speedMatch?.groupValues?.getOrNull(1), speedMatch?.groupValues?.getOrNull(2))
+        val speedText = when {
+            speedBytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB/s", speedBytes / (1024.0 * 1024.0))
+            speedBytes > 0L -> String.format(java.util.Locale.US, "%.0f KB/s", maxOf(1.0, speedBytes / 1024.0))
+            else -> ""
+        }
+
+        var parsedEta = rawEta
+        if (parsedEta <= 0L) {
+            val etaMatch = Regex("""\bETA\s+(?:(\d+):)?(\d+):(\d+)\b""").find(line)
+            if (etaMatch != null) {
+                val h = etaMatch.groupValues[1].toLongOrNull() ?: 0L
+                val m = etaMatch.groupValues[2].toLongOrNull() ?: 0L
+                val s = etaMatch.groupValues[3].toLongOrNull() ?: 0L
+                parsedEta = h * 3600L + m * 60L + s
+            }
+        }
+
+        return YtDlpMetrics(
+            downloadedBytes = downloadedBytes,
+            totalBytes = totalBytes,
+            speedText = speedText,
+            etaSeconds = parsedEta
+        )
     }
 }

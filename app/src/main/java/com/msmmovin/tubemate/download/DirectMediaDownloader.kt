@@ -35,7 +35,14 @@ object DirectMediaDownloader {
         stagingDir: File,
         safeTitle: String,
         isCanceled: () -> Boolean,
-        onProgress: (progress01: Float, etaSeconds: Long, detail: String) -> Unit
+        onProgress: (
+            progress01: Float,
+            downloadedBytes: Long,
+            totalBytes: Long,
+            speedText: String,
+            etaSeconds: Long,
+            stageDetail: String
+        ) -> Unit
     ): File {
         val ua = format.directUserAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_UA
 
@@ -49,12 +56,8 @@ object DirectMediaDownloader {
                 userAgent = ua,
                 destFile = rawAudio,
                 isCanceled = isCanceled
-            ) { pct, eta, speed ->
-                val detail = buildString {
-                    append("Downloading audio ${(pct * 100).toInt()}%")
-                    if (speed.isNotBlank()) append(" • $speed")
-                }
-                onProgress((pct * 0.85f).coerceIn(0.03f, 0.85f), eta, detail)
+            ) { pct, done, total, speed, eta ->
+                onProgress((pct * 0.88f).coerceIn(0.03f, 0.88f), done, total, speed, eta, "Downloading audio")
             }
 
             if (format.extension.equals("m4a", ignoreCase = true) && audioInExt == "m4a") {
@@ -66,8 +69,9 @@ object DirectMediaDownloader {
                 return outM4a
             }
 
+            val rawLen = rawAudio.length()
             if (format.extension.equals("m4a", ignoreCase = true)) {
-                onProgress(0.90f, -1L, "Converting to M4A...")
+                onProgress(0.92f, rawLen, rawLen, "", -1L, "Converting audio...")
                 val outM4a = File(stagingDir, "$safeTitle.m4a")
                 runFfmpeg(
                     context = context,
@@ -80,7 +84,7 @@ object DirectMediaDownloader {
                 return outM4a
             }
 
-            onProgress(0.90f, -1L, "Converting to MP3...")
+            onProgress(0.92f, rawLen, rawLen, "", -1L, "Converting to MP3...")
             val outMp3 = File(stagingDir, "$safeTitle.mp3")
             val bitrate = format.audioQualityArg ?: "128K"
             runFfmpeg(
@@ -109,12 +113,8 @@ object DirectMediaDownloader {
                 userAgent = ua,
                 destFile = outCombined,
                 isCanceled = isCanceled
-            ) { pct, eta, speed ->
-                val detail = buildString {
-                    append("Downloading video ${(pct * 100).toInt()}%")
-                    if (speed.isNotBlank()) append(" • $speed")
-                }
-                onProgress(pct.coerceIn(0.03f, 0.98f), eta, detail)
+            ) { pct, done, total, speed, eta ->
+                onProgress(pct.coerceIn(0.03f, 0.98f), done, total, speed, eta, "Downloading video")
             }
             if (!outCombined.exists() || outCombined.length() == 0L) {
                 throw IllegalStateException("Downloaded video file is empty")
@@ -141,28 +141,30 @@ object DirectMediaDownloader {
             userAgent = ua,
             destFile = videoPart,
             isCanceled = isCanceled
-        ) { pct, eta, speed ->
-            val detail = buildString {
-                append("Downloading video ${(pct * 100).toInt()}%")
-                if (speed.isNotBlank()) append(" • $speed")
-            }
-            onProgress((0.03f + pct * 0.57f).coerceIn(0.03f, 0.60f), eta, detail)
+        ) { pct, done, total, speed, eta ->
+            onProgress((0.03f + pct * 0.75f).coerceIn(0.03f, 0.78f), done, total, speed, eta, "Downloading video")
         }
 
+        val videoBytes = videoPart.length()
         downloadChunkedWithResume(
             url = audioUrl,
             userAgent = ua,
             destFile = audioPart,
             isCanceled = isCanceled
-        ) { pct, eta, speed ->
-            val detail = buildString {
-                append("Downloading audio ${(pct * 100).toInt()}%")
-                if (speed.isNotBlank()) append(" • $speed")
-            }
-            onProgress((0.60f + pct * 0.30f).coerceIn(0.60f, 0.90f), eta, detail)
+        ) { pct, done, total, speed, eta ->
+            val combinedTotal = if (total > 0L) videoBytes + total else 0L
+            onProgress(
+                (0.78f + pct * 0.14f).coerceIn(0.78f, 0.92f),
+                videoBytes + done,
+                combinedTotal,
+                speed,
+                eta,
+                "Downloading audio"
+            )
         }
 
-        onProgress(0.93f, -1L, "Merging video & audio...")
+        val combinedSize = videoPart.length() + audioPart.length()
+        onProgress(0.94f, combinedSize, combinedSize, "", -1L, "Merging Video & Audio...")
 
         // Primary: FFmpeg copy preserves exact B-frame timestamps & native container (zero lag!)
         val copyArgs = buildList {
@@ -220,7 +222,7 @@ object DirectMediaDownloader {
         userAgent: String,
         destFile: File,
         isCanceled: () -> Boolean,
-        onProgress: (pct01: Float, etaSeconds: Long, speedText: String) -> Unit
+        onProgress: (pct01: Float, downloadedBytes: Long, totalBytes: Long, speedText: String, etaSeconds: Long) -> Unit
     ) {
         destFile.parentFile?.mkdirs()
         if (destFile.exists()) destFile.delete()
@@ -243,7 +245,7 @@ object DirectMediaDownloader {
             val eta = if (totalBytes > 0L && bytesPerSec > 2048.0) {
                 ((totalBytes - done).coerceAtLeast(0L) / bytesPerSec).toLong().coerceAtLeast(1L)
             } else -1L
-            onProgress(pct, eta, speedText)
+            onProgress(pct, done, maxOf(0L, totalBytes), speedText, eta)
         }
 
         // Probe and stream Chunk 0 immediately with 2MB Range header so GoogleVideo avoids un-ranged throttle

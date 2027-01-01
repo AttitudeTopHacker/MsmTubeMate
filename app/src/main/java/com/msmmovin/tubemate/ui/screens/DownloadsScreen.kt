@@ -3,6 +3,7 @@ package com.msmmovin.tubemate.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,9 +54,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -649,67 +653,273 @@ private fun ActiveDownloadCard(
                             if (!extTag.isNullOrBlank()) append(" ($extTag)")
                         },
                         fontSize = 11.sp,
-                        color = GlassPalette.TextSecondary
-                    )
-                    Text(
-                        text = buildString {
-                            when (item.status) {
-                                DownloadStatus.EXTRACTING -> {
-                                    append(item.statusDetail.ifBlank { item.status.label })
-                                }
-                                DownloadStatus.DOWNLOADING -> {
-                                    val speedPart = item.statusDetail.substringAfter("•", "").trim()
-                                    append("${item.status.label} ${(item.progress * 100).toInt()}%")
-                                    if (speedPart.isNotBlank() && ("/s" in speedPart)) {
-                                        append(" • $speedPart")
-                                    }
-                                    if (item.etaSeconds > 0) append(" • ETA ${item.etaSeconds}s")
-                                }
-                                DownloadStatus.FAILED -> {
-                                    append(item.status.label)
-                                    if (item.statusDetail.isNotBlank()) append(": ${item.statusDetail}")
-                                }
-                                DownloadStatus.QUEUED -> {
-                                    append(item.status.label)
-                                    if (item.statusDetail.isNotBlank()) append(" • ${item.statusDetail}")
-                                }
-                                else -> append(item.status.label)
-                            }
-                        },
-                        fontSize = 11.sp,
-                        color = if (item.status == DownloadStatus.FAILED) GlassPalette.CoralAccent else GlassPalette.ElectricCyan,
-                        maxLines = 2,
+                        color = GlassPalette.TextSecondary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 if (isFailedOrCanceled) {
-                    IconButton(onClick = onRetry) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = GlassPalette.ElectricCyan)
+                    IconButton(onClick = onRetry, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = GlassPalette.ElectricCyan, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = GlassPalette.TextSecondary)
+                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = GlassPalette.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 } else {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = GlassPalette.CoralAccent)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(GlassPalette.CoralAccent.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                            .clickable(onClick = onCancel),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel",
+                            tint = GlassPalette.CoralAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
             }
 
-            if (isDownloadingNow) {
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { item.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape),
-                    color = GlassPalette.ElectricCyan,
-                    trackColor = Color.White.copy(alpha = 0.12f)
-                )
+            // Design 5E-3: Sleek Glowing Progress Line + % Right + Compact Bottom Metrics
+            when (item.status) {
+                DownloadStatus.DOWNLOADING -> {
+                    val pct = (item.progress * 100).toInt().coerceIn(0, 100)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassProgressBarWithTip(
+                            progress = item.progress,
+                            isMerging = false,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$pct%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.ElectricCyan
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val sizeRatio = UrlAndFileUtils.formatProgressBytesRatio(item.downloadedBytes, item.totalBytes)
+                        val etaText = UrlAndFileUtils.formatCompactEta(item.etaSeconds)
+                        val leftMetrics = listOf(
+                            sizeRatio.ifBlank { "Downloading" },
+                            etaText
+                        ).filter { it.isNotBlank() }.joinToString(" • ")
+
+                        Text(
+                            text = leftMetrics,
+                            fontSize = 11.sp,
+                            color = Color(0xFFCBD5E1),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (item.speedText.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(GlassPalette.ElectricCyan.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "↓ ${item.speedText}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GlassPalette.ElectricCyan
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DownloadStatus.MERGING -> {
+                    val pct = (item.progress * 100).toInt().coerceIn(90, 99)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassProgressBarWithTip(
+                            progress = item.progress.coerceAtLeast(0.94f),
+                            isMerging = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$pct%",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.EmeraldSuccess
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(GlassPalette.EmeraldSuccess)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = item.statusDetail.ifBlank { "Merging Video & Audio..." },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF86EFAC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        val totalText = UrlAndFileUtils.formatProgressBytesRatio(item.downloadedBytes, item.totalBytes)
+                        if (totalText.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = totalText,
+                                fontSize = 11.sp,
+                                color = GlassPalette.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                DownloadStatus.EXTRACTING -> {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape),
+                        color = GlassPalette.ElectricCyan,
+                        trackColor = Color.White.copy(alpha = 0.12f)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.6.dp,
+                            color = GlassPalette.ElectricCyan
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val prepText = item.statusDetail
+                            .takeIf { it.isNotBlank() && "[" !in it }
+                            ?: "Preparing stream..."
+                        Text(
+                            text = if (item.playlistIndex > 0) "$prepText • #${item.playlistIndex}" else prepText,
+                            fontSize = 11.sp,
+                            color = GlassPalette.ElectricCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                DownloadStatus.QUEUED -> {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (item.playlistIndex > 0) {
+                            "Waiting in queue • #${item.playlistIndex}"
+                        } else {
+                            "Waiting in queue..."
+                        },
+                        fontSize = 11.sp,
+                        color = GlassPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                DownloadStatus.FAILED, DownloadStatus.CANCELED -> {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = buildString {
+                            append(item.status.label)
+                            if (item.status == DownloadStatus.FAILED && item.statusDetail.isNotBlank()) {
+                                append(": ${item.statusDetail}")
+                            }
+                        },
+                        fontSize = 11.sp,
+                        color = if (item.status == DownloadStatus.FAILED) GlassPalette.CoralAccent else GlassPalette.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                else -> Unit
             }
         }
+    }
+}
+
+@Composable
+private fun GlassProgressBarWithTip(
+    progress: Float,
+    isMerging: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val clamped = progress.coerceIn(0.02f, 1f)
+    val startColor = if (isMerging) GlassPalette.EmeraldSuccess else GlassPalette.ElectricCyan
+    val endColor = if (isMerging) GlassPalette.ElectricCyan else GlassPalette.AzureBlue
+    val dotColor = if (isMerging) GlassPalette.EmeraldSuccess else GlassPalette.ElectricCyan
+
+    Canvas(
+        modifier = modifier
+            .height(14.dp)
+    ) {
+        if (size.width <= 0f) return@Canvas
+        val centerY = size.height / 2f
+        val barStroke = 4.dp.toPx()
+        val endX = (size.width * clamped).coerceIn(0f, size.width)
+
+        drawLine(
+            color = Color.White.copy(alpha = 0.13f),
+            start = Offset(0f, centerY),
+            end = Offset(size.width, centerY),
+            strokeWidth = barStroke,
+            cap = StrokeCap.Round
+        )
+
+        drawLine(
+            brush = Brush.horizontalGradient(listOf(startColor, endColor), startX = 0f, endX = endX),
+            start = Offset(0f, centerY),
+            end = Offset(endX, centerY),
+            strokeWidth = barStroke,
+            cap = StrokeCap.Round
+        )
+
+        drawCircle(
+            color = dotColor.copy(alpha = 0.32f),
+            radius = 6.5.dp.toPx(),
+            center = Offset(endX, centerY)
+        )
+        drawCircle(
+            color = dotColor,
+            radius = 3.5.dp.toPx(),
+            center = Offset(endX, centerY)
+        )
     }
 }
 

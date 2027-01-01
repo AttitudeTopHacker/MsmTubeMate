@@ -90,11 +90,10 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's Included\n"
-              "- **In-App YouTube Browser + Floating Download FAB** (Videos, Shorts, Playlists)\n"
-              "- **Multi-Chunk Range Downloader with Live Speed & ETA** (Eliminates 2% stall)\n"
-              "- **Fixed FFmpeg Runtime (`libc++_shared.so` + library paths)** & **QuickJS Fast Start**\n"
-              "- **Real Video Format & Codec Detection** (H.264 MP4, VP9 WebM, HEVC, AV1 — no forced MPEG-4)\n"
-              "- **Playlist Quality Cap & Strict Series Queue** (Downloads exact or top available quality)"
+              "- **Compact UC-Style Download Cards (`5E-3`)**: Live downloaded/max MB, speed pill, `%` with glowing tip dot, and clean human statuses\n"
+              "- **Clean Merging & Preparing States**: Removed raw console/CLI text from progress cards\n"
+              "- **Multi-Chunk Range Downloader + Bundled `libc++_shared.so`** for fast, lag-free `arm64-v8a` playback\n"
+              "- **Real Video Format & Codec Detection** (H.264 MP4, VP9 WebM, HEVC, AV1) & **Playlist Quality Cap**"
           )
 
           def api(url, method="GET", payload=None):
