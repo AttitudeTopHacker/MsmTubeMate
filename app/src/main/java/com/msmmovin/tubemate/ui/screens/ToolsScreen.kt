@@ -132,7 +132,7 @@ fun ToolsScreen(
             }
         }
 
-        // Main Page UI Theme Switcher (H2 Default / H3 StreamHub)
+        // Main Page UI Theme Switcher (Aurora Hero Default / Bento Glass / StreamHub)
         item {
             HomeLayoutSelectorCard(
                 selectedStyle = downloadSettings.homeLayoutStyle,
@@ -258,9 +258,12 @@ fun ToolsScreen(
             }
         }
 
-        // Developer GitHub Profile Card (Always Visible in Settings)
+        // Developer GitHub Profile & Gmail Bug Report Card (Always Visible in Settings)
         item {
-            GitHubDeveloperProfileCard()
+            GitHubDeveloperProfileCard(
+                engineVersion = engineVersion,
+                homeThemeName = UrlAndFileUtils.resolveHomeThemeDisplayName(downloadSettings.homeLayoutStyle)
+            )
         }
 
         // About & Mandatory Branding Section

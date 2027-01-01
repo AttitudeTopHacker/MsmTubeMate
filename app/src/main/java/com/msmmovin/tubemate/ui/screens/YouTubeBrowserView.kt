@@ -1,7 +1,11 @@
 package com.msmmovin.tubemate.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -12,11 +16,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,13 +41,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,74 +73,64 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.msmmovin.tubemate.data.model.SavedSite
+import com.msmmovin.tubemate.ui.components.PlatformLogoBadge
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
 import java.net.URI
+import java.net.URLEncoder
 
 private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
 
-private const val YT_NAV_HOOK_JS = """
+/**
+ * Lightweight SPA URL tracker for YouTube / Shorts / Playlists without mutating YouTube's DOM or CSS.
+ * Only notifies Kotlin when window.location.href actually changes, eliminating scroll/video stutter.
+ */
+private const val YT_SPA_URL_HOOK_JS = """
     (function() {
-        var applyPlayerLayout = function() {
+        var emitIfChanged = function() {
             try {
-                var styleId = 'msm-yt-player-fix';
-                var style = document.getElementById(styleId);
-                if (!style && document.head) {
-                    style = document.createElement('style');
-                    style.id = styleId;
-                    document.head.appendChild(style);
-                }
-                if (!style) return;
-                var isWatch = window.location.pathname && window.location.pathname.indexOf('/watch') === 0;
-                if (isWatch) {
-                    style.textContent = [
-                        '#player-container-id, .player-container, ytm-player { width: 100% !important; max-width: 100vw !important; aspect-ratio: 16 / 9 !important; height: auto !important; max-height: 28vh !important; background: #000 !important; }',
-                        '#player, #movie_player, .html5-video-player, .html5-video-container { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
-                        '#movie_player video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }'
-                    ].join('\n');
-                } else {
-                    style.textContent = '';
+                var href = window.location.href;
+                if (href && href !== window.__msmLastHref) {
+                    window.__msmLastHref = href;
+                    if (window.MsmYtBridge) {
+                        window.MsmYtBridge.onUrlChanged(href);
+                    }
                 }
             } catch (e) {}
         };
-        applyPlayerLayout();
-
         if (window.__msmHookInstalled) {
-            if (window.MsmYtBridge) { window.MsmYtBridge.onUrlChanged(window.location.href); }
+            emitIfChanged();
             return;
         }
         window.__msmHookInstalled = true;
-        var notify = function() {
-            applyPlayerLayout();
-            try {
-                if (window.MsmYtBridge) {
-                    window.MsmYtBridge.onUrlChanged(window.location.href);
-                }
-            } catch (e) {}
-        };
         var origPush = history.pushState;
         history.pushState = function() {
             var res = origPush.apply(this, arguments);
-            setTimeout(notify, 80);
+            setTimeout(emitIfChanged, 60);
             return res;
         };
         var origReplace = history.replaceState;
         history.replaceState = function() {
             var res = origReplace.apply(this, arguments);
-            setTimeout(notify, 80);
+            setTimeout(emitIfChanged, 60);
             return res;
         };
-        window.addEventListener('popstate', notify);
-        window.addEventListener('yt-navigate-finish', notify);
-        setInterval(notify, 900);
-        notify();
+        window.addEventListener('popstate', emitIfChanged);
+        window.addEventListener('hashchange', emitIfChanged);
+        window.addEventListener('yt-navigate-finish', emitIfChanged);
+        setInterval(emitIfChanged, 600);
+        emitIfChanged();
     })();
 """
 
@@ -140,6 +145,34 @@ private fun normalizeBrowserStartUrl(rawUrl: String): String {
         trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
         else -> "https://$trimmed"
     }
+}
+
+private fun resolveBrowserInputToUrl(input: String, defaultSearchHost: String): String {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return YOUTUBE_MOBILE_URL
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+    if (!trimmed.contains(" ") && trimmed.contains(".")) return "https://$trimmed"
+    val encoded = URLEncoder.encode(trimmed, "UTF-8")
+    return if ("youtube" in defaultSearchHost.lowercase()) {
+        "https://m.youtube.com/results?search_query=$encoded"
+    } else {
+        "https://www.google.com/search?q=$encoded"
+    }
+}
+
+private fun extractIntentFallbackUrl(intentUrl: String): String? {
+    if (!intentUrl.startsWith("intent://")) return null
+    return runCatching {
+        val marker = "S.browser_fallback_url="
+        val idx = intentUrl.indexOf(marker)
+        if (idx >= 0) {
+            val start = idx + marker.length
+            val end = intentUrl.indexOf(';', start).let { if (it < 0) intentUrl.length else it }
+            Uri.decode(intentUrl.substring(start, end))
+        } else {
+            null
+        }
+    }.getOrNull()
 }
 
 private fun isDeepNonYouTubeMediaUrl(url: String): Boolean {
@@ -167,12 +200,21 @@ fun InAppSiteBrowserWindow(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val homeUrl = remember(site.url) { normalizeBrowserStartUrl(site.url) }
     var currentUrl by remember(homeUrl) { mutableStateOf(homeUrl) }
+    var isEditingUrl by remember { mutableStateOf(false) }
+    var urlInput by remember(homeUrl) { mutableStateOf(homeUrl) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    val transparentVideoPoster = remember {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.TRANSPARENT)
+        }
+    }
 
     val webView = remember(homeUrl) {
         WebView(context).apply {
@@ -186,16 +228,18 @@ fun InAppSiteBrowserWindow(
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 loadWithOverviewMode = true
                 useWideViewPort = true
                 builtInZoomControls = false
                 displayZoomControls = false
+                cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                // Strip WebView marker so YouTube serves real mobile Chrome player UI
+                // Strip WebView markers while preserving genuine Chromium version so YouTube serves real mobile web UI
                 userAgentString = WebSettings.getDefaultUserAgent(context)
-                    .replace("; wv)", ")")
-                    .replace("Version/4.0 ", "")
+                    .replace(Regex(""";\s*wv\b"""), "")
+                    .replace(Regex("""\bVersion/\d+\.\d+\s*"""), "")
             }
             addJavascriptInterface(
                 object {
@@ -204,6 +248,7 @@ fun InAppSiteBrowserWindow(
                         if (!url.isNullOrBlank()) {
                             post {
                                 currentUrl = url
+                                if (!isEditingUrl) urlInput = url
                                 canGoBack = canGoBack()
                             }
                         }
@@ -212,6 +257,8 @@ fun InAppSiteBrowserWindow(
                 "MsmYtBridge"
             )
             webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap = transparentVideoPoster
+
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     loadProgress = newProgress
                 }
@@ -235,23 +282,47 @@ fun InAppSiteBrowserWindow(
                     request: WebResourceRequest?
                 ): Boolean {
                     val reqUrl = request?.url?.toString() ?: return false
-                    return !reqUrl.startsWith("http://") && !reqUrl.startsWith("https://")
+                    if (reqUrl.startsWith("http://") || reqUrl.startsWith("https://")) {
+                        return false
+                    }
+                    // Keep intent:// links inside our WebView if they specify a browser fallback URL
+                    extractIntentFallbackUrl(reqUrl)?.let { fallback ->
+                        if (fallback.startsWith("http://") || fallback.startsWith("https://")) {
+                            view?.loadUrl(fallback)
+                        }
+                    }
+                    return true
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    if (!url.isNullOrBlank()) currentUrl = url
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        if (!isEditingUrl) urlInput = url
+                    }
                     canGoBack = view?.canGoBack() ?: false
+                }
+
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    view?.evaluateJavascript(YT_SPA_URL_HOOK_JS, null)
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                    if (!url.isNullOrBlank()) currentUrl = url
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        if (!isEditingUrl) urlInput = url
+                    }
                     canGoBack = view?.canGoBack() ?: false
+                    view?.evaluateJavascript(YT_SPA_URL_HOOK_JS, null)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (!url.isNullOrBlank()) currentUrl = url
+                    if (!url.isNullOrBlank()) {
+                        currentUrl = url
+                        if (!isEditingUrl) urlInput = url
+                    }
                     canGoBack = view?.canGoBack() ?: false
-                    view?.evaluateJavascript(YT_NAV_HOOK_JS, null)
+                    view?.evaluateJavascript(YT_SPA_URL_HOOK_JS, null)
+                    CookieManager.getInstance().flush()
                 }
             }
             loadUrl(homeUrl)
@@ -263,6 +334,7 @@ fun InAppSiteBrowserWindow(
             customViewCallback?.onCustomViewHidden()
             customViewCallback = null
             customFullscreenView = null
+            CookieManager.getInstance().flush()
             webView.destroy()
         }
     }
@@ -274,6 +346,10 @@ fun InAppSiteBrowserWindow(
                 customViewCallback = null
                 customFullscreenView = null
             }
+            isEditingUrl -> {
+                isEditingUrl = false
+                urlInput = currentUrl
+            }
             webView.canGoBack() -> webView.goBack()
             else -> onClose()
         }
@@ -283,7 +359,16 @@ fun InAppSiteBrowserWindow(
     val isPurePlaylist = UrlAndFileUtils.isPureYouTubePlaylistUrl(currentUrl)
     val playlistId = UrlAndFileUtils.extractYouTubePlaylistId(currentUrl)
     val isOtherDownloadablePage = !isVideoPage && !isPurePlaylist && isDeepNonYouTubeMediaUrl(currentUrl)
-    val showDownloadFab = isVideoPage || isPurePlaylist || isOtherDownloadablePage
+    val showDownloadDock = isVideoPage || isPurePlaylist || isOtherDownloadablePage
+
+    fun submitUrlBar() {
+        keyboard?.hide()
+        isEditingUrl = false
+        val target = resolveBrowserInputToUrl(urlInput, homeUrl)
+        urlInput = target
+        currentUrl = target
+        webView.loadUrl(target)
+    }
 
     Box(
         modifier = Modifier
@@ -296,190 +381,325 @@ fun InAppSiteBrowserWindow(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Minimal Slim Control Bar (No site title or raw URL clutter)
-            Row(
+            // Top Frosted Browser Chrome: Icons + Visible Editable URL Bar
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(GlassPalette.ModalSurface.copy(alpha = 0.94f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .background(GlassPalette.ModalSurface.copy(alpha = 0.96f))
             ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close Window",
-                        tint = GlassPalette.TextPrimary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-            if (activeDownloadCount > 0) {
                 Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(GlassPalette.ElectricCyan.copy(alpha = 0.18f))
-                        .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.6f), CircleShape)
-                        .clickable(onClick = onOpenDownloadsTab)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Downloads",
-                        tint = GlassPalette.ElectricCyan,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close Window",
+                            tint = GlassPalette.TextPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+                    PlatformLogoBadge(site = site, size = 24.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Text(
-                        text = activeDownloadCount.toString(),
-                        fontSize = 11.sp,
+                        text = site.name,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = GlassPalette.ElectricCyan
+                        color = GlassPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-            }
 
-            IconButton(
-                onClick = { if (webView.canGoBack()) webView.goBack() },
-                enabled = canGoBack,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = if (canGoBack) GlassPalette.TextPrimary else GlassPalette.TextMuted,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(
-                onClick = { webView.loadUrl(homeUrl) },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
-                    contentDescription = "Home",
-                    tint = GlassPalette.ElectricCyan,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            IconButton(
-                onClick = { webView.reload() },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Reload",
-                    tint = GlassPalette.TextPrimary,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
-
-        if (loadProgress in 1..99) {
-            LinearProgressIndicator(
-                progress = { loadProgress / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = GlassPalette.ElectricCyan,
-                trackColor = Color.Transparent
-            )
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Floating Download Action Pill when user opens ANY Video / Short / Playlist / Post
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showDownloadFab,
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 22.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    playlistId?.takeIf { isVideoPage && it.isNotBlank() }?.let { listId ->
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(GlassPalette.ModalSurface.copy(alpha = 0.94f))
-                                .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.7f), CircleShape)
-                                .clickable {
-                                    onExtractVideoOrPlaylist(currentUrl, true)
+                    // Always-visible Downloads Queue Icon (with badge count when active)
+                    IconButton(
+                        onClick = onOpenDownloadsTab,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (activeDownloadCount > 0) {
+                                    Badge(containerColor = GlassPalette.ElectricCyan) {
+                                        Text(
+                                            text = activeDownloadCount.toString(),
+                                            color = GlassPalette.DeepMidnight,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            }
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                contentDescription = "Download Playlist",
-                                tint = GlassPalette.ElectricCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Playlist",
-                                color = GlassPalette.ElectricCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Downloads Queue",
+                                tint = if (activeDownloadCount > 0) GlassPalette.ElectricCyan else GlassPalette.TextPrimary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(GlassPalette.ElectricCyan, GlassPalette.AzureBlue)
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                            .clickable {
-                                onExtractVideoOrPlaylist(currentUrl, isPurePlaylist)
-                            }
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    IconButton(
+                        onClick = { if (webView.canGoBack()) webView.goBack() },
+                        enabled = canGoBack,
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
-                            imageVector = if (isPurePlaylist) Icons.AutoMirrored.Rounded.PlaylistPlay else Icons.Rounded.Download,
-                            contentDescription = "Download",
-                            tint = GlassPalette.DeepMidnight,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = if (canGoBack) GlassPalette.TextPrimary else GlassPalette.TextMuted,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                isPurePlaylist -> "Download Playlist"
-                                isVideoPage -> "Download Video / MP3"
-                                else -> "Download Formats"
-                            },
-                            color = GlassPalette.DeepMidnight,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    }
+
+                    IconButton(
+                        onClick = {
+                            isEditingUrl = false
+                            webView.loadUrl(homeUrl)
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Home,
+                            contentDescription = "Home",
+                            tint = GlassPalette.ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            isEditingUrl = false
+                            webView.reload()
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Reload",
+                            tint = GlassPalette.TextPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
+
+                // Compact URL Bar Pill (Always shows live URL, 1-tap Copy, or tap to Edit/Search)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 7.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(
+                            width = 1.dp,
+                            color = if (isEditingUrl) GlassPalette.ElectricCyan.copy(alpha = 0.65f)
+                            else Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            if (!isEditingUrl) {
+                                urlInput = currentUrl
+                                isEditingUrl = true
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = GlassPalette.ElectricCyan,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (isEditingUrl) {
+                            BasicTextField(
+                                value = urlInput,
+                                onValueChange = { urlInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = GlassPalette.TextPrimary,
+                                    fontSize = 12.sp
+                                ),
+                                cursorBrush = SolidColor(GlassPalette.ElectricCyan),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { submitUrlBar() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text(
+                                text = currentUrl,
+                                fontSize = 11.sp,
+                                color = GlassPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    if (isEditingUrl) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(GlassPalette.ElectricCyan.copy(alpha = 0.22f))
+                                .clickable { submitUrlBar() }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Go",
+                                    tint = GlassPalette.ElectricCyan,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "Go",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GlassPalette.ElectricCyan
+                                )
+                            }
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy URL",
+                            tint = GlassPalette.TextSecondary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("URL", currentUrl))
+                                    Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+                                }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             }
-        }
+
+            if (loadProgress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { loadProgress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = GlassPalette.ElectricCyan,
+                    trackColor = Color.Transparent
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Docked Non-Overlapping Download Bar (never covers Shorts Subscribe/Share buttons!)
+            AnimatedVisibility(
+                visible = showDownloadDock,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(GlassPalette.ModalSurface.copy(alpha = 0.96f))
+                ) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        playlistId?.takeIf { isVideoPage && it.isNotBlank() }?.let {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(GlassPalette.ElectricCyan.copy(alpha = 0.14f))
+                                    .border(1.dp, GlassPalette.ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        onExtractVideoOrPlaylist(currentUrl, true)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    contentDescription = "Download Playlist",
+                                    tint = GlassPalette.ElectricCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Playlist",
+                                    color = GlassPalette.ElectricCyan,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(GlassPalette.ElectricCyan, GlassPalette.AzureBlue)
+                                    )
+                                )
+                                .clickable {
+                                    onExtractVideoOrPlaylist(currentUrl, isPurePlaylist)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isPurePlaylist) Icons.AutoMirrored.Rounded.PlaylistPlay else Icons.Rounded.Download,
+                                contentDescription = "Download",
+                                tint = GlassPalette.DeepMidnight,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isPurePlaylist -> "Download Full Playlist"
+                                    isVideoPage -> "Download Video / MP3"
+                                    else -> "Download Formats"
+                                },
+                                color = GlassPalette.DeepMidnight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Fullscreen WebView Video Overlay (onShowCustomView)

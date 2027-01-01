@@ -83,6 +83,7 @@ import com.msmmovin.tubemate.ui.screens.SplashScreen
 import com.msmmovin.tubemate.ui.screens.StatusSaverDialog
 import com.msmmovin.tubemate.ui.screens.ToolsScreen
 import com.msmmovin.tubemate.ui.theme.GlassPalette
+import com.msmmovin.tubemate.util.UrlAndFileUtils
 
 @Composable
 fun MainShellScreen(viewModel: MainViewModel) {
@@ -343,6 +344,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
         DownloadSettingsDialog(
             settings = downloadSettings,
             downloads = downloads,
+            engineVersion = engineVersion,
             onUpdateSettings = viewModel::updateDownloadSettings,
             onClearFailedItems = viewModel.downloadCoordinator::clearFailedAndCanceled,
             onDismiss = { showDownloadSettings = false }
@@ -372,7 +374,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Tip: You can Retry or Sync yt-dlp engine from here.",
+                        text = "Tip: You can Retry, Sync yt-dlp engine, or Report this bug via Gmail.",
                         color = GlassPalette.TextSecondary,
                         fontSize = 11.sp
                     )
@@ -390,6 +392,19 @@ fun MainShellScreen(viewModel: MainViewModel) {
             },
             dismissButton = {
                 Row {
+                    TextButton(
+                        onClick = {
+                            UrlAndFileUtils.openBugReportInGmail(
+                                context = context,
+                                engineVersion = engineVersion,
+                                homeTheme = UrlAndFileUtils.resolveHomeThemeDisplayName(downloadSettings.homeLayoutStyle),
+                                failedUrl = viewModel.lastFailedUrlSnapshot,
+                                errorDetail = errorMsg
+                            )
+                        }
+                    ) {
+                        Text("Report Bug", color = GlassPalette.CoralAccent, fontWeight = FontWeight.SemiBold)
+                    }
                     TextButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

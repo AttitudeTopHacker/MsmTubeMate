@@ -70,6 +70,7 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 fun DownloadSettingsDialog(
     settings: DownloadSettings,
     downloads: List<DownloadItem>,
+    engineVersion: String = "",
     onUpdateSettings: ((DownloadSettings) -> DownloadSettings) -> Unit,
     onClearFailedItems: () -> Unit,
     onDismiss: () -> Unit
@@ -536,7 +537,7 @@ fun DownloadSettingsDialog(
                         }
                     }
 
-                    // Main Page UI Switcher (H2 Default / H3 StreamHub)
+                    // Main Page UI Switcher (Aurora Hero Default / Bento Glass / StreamHub)
                     item {
                         HomeLayoutSelectorCard(
                             selectedStyle = settings.homeLayoutStyle,
@@ -546,9 +547,12 @@ fun DownloadSettingsDialog(
                         )
                     }
 
-                    // Developer GitHub Profile Card (Always Visible in Settings)
+                    // Developer GitHub Profile & Gmail Bug Report Card (Always Visible in Settings)
                     item {
-                        GitHubDeveloperProfileCard()
+                        GitHubDeveloperProfileCard(
+                            engineVersion = engineVersion,
+                            homeThemeName = UrlAndFileUtils.resolveHomeThemeDisplayName(settings.homeLayoutStyle)
+                        )
                     }
                 }
             }

@@ -112,12 +112,11 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's New in Msm TubeMate " + tag + "\n"
-              "- **H2 Bento Glass Default Main Page + H3 StreamHub Theme Switcher**: Asymmetric quick-launch bento (`YouTube App`, `WA Status`, `1-Tap Paste`, social dock) with `H3` feed option in Settings\n"
-              "- **Signature App Icon + SP3 Equalizer Splash**: Prism Play-Drop Glass icon, dual soundwave bars & animated shimmer `ORG: msm.movin 2022`\n"
-              "- **Design L5 Orbital Loader & Settings GitHub Card**: Clean center fetching overlay with Cancel button + always-visible `@AttitudeTopHacker` developer card in Settings\n"
-              "- **Storage Guard (`500 MB / 1 GB / 2 GB`)**: Zero-lag auto-pause on low storage (`S2` top amber banner) with automatic resume on foreground return & file deletion\n"
-              "- **1000+ Track Playlists, Monotonic Progress & Offline Auto-Recovery**: Fixed 25-track playlist limit, eliminated %/MB backward jumps, friendly offline messages & custom `1–10` concurrency (default `2`)\n"
-              "- **Clean YouTube Browser & Startup Storage Permissions + Persistent Signing Keystore**: Full-width 16:9 `/watch` player + fullscreen, runtime storage permission prompt, and seamless future APK updates"
+              "- **Aurora Hero Default Main Page + 3 Clean Themes**: Aurora Hero (Default), Bento Glass, and StreamHub switchable seamlessly from Settings\n"
+              "- **Upgraded In-App YouTube Browser**: Restored platform/download icons & interactive URL bar with 1-tap Copy/Go, removed CSS stutter & video poster glitch, and moved Download CTA to a non-overlapping bottom dock (keeps Shorts `Subscribe` & Share controls clear)\n"
+              "- **GitHub Profile Avatar + Octocat Fallback & Gmail Bug Report**: Developer card loads `@AttitudeTopHacker` photo with offline Octocat fallback plus 1-tap **Report App Bug / Feedback** via original Gmail app with pre-filled diagnostic letter\n"
+              "- **Signature App Icon + SP3 Equalizer Splash + L5 Orbital Loader**: Prism Play-Drop Glass icon, shimmer `ORG: msm.movin 2022`, and persistent Release Signing Keystore for seamless updates\n"
+              "- **Storage Guard (`500 MB / 1 GB / 2 GB`), 1000+ Playlists & Startup Permissions**: Low-storage auto-pause/resume, custom `1–10` concurrency (default `2`), monotonic progress, and startup media/storage prompts"
           )
 
           def api(url, method="GET", payload=None):

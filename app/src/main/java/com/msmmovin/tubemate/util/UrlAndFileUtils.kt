@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import androidx.core.content.FileProvider
@@ -161,6 +162,87 @@ object UrlAndFileUtils {
                 context,
                 "Could not open browser for $url",
                 android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun resolveHomeThemeDisplayName(style: String): String {
+        return when (style) {
+            "BENTO", "H2" -> "Bento Glass"
+            "STREAMHUB", "H3" -> "StreamHub"
+            else -> "Aurora Hero"
+        }
+    }
+
+    fun openBugReportInGmail(
+        context: Context,
+        engineVersion: String = "",
+        homeTheme: String = "",
+        failedUrl: String? = null,
+        errorDetail: String? = null
+    ) {
+        val subject = "[Bug Report] ${AppConstants.APP_NAME} v${AppConstants.VERSION_NAME}"
+        val body = buildString {
+            appendLine("Namaste Developer,")
+            appendLine()
+            appendLine("App me neeche di gayi problem / bug report kar raha hoon:")
+            appendLine()
+            appendLine("1. Problem / Bug Kya Aa Rahi Hai:")
+            if (!errorDetail.isNullOrBlank()) {
+                appendLine("Error Notice: ${errorDetail.trim()}")
+                appendLine("(Yahan aur detail likhein agar zaroori ho)")
+            } else {
+                appendLine("[Yahan batayein app me kya problem ya crash/error aa raha hai]")
+            }
+            appendLine()
+            appendLine("2. Affected Video / Playlist Link (agar koi ho):")
+            appendLine(failedUrl?.takeIf { it.isNotBlank() } ?: "[Yahan link paste karein — optional]")
+            appendLine()
+            appendLine("3. Kaise Reproduce Karein (Steps):")
+            appendLine("[e.g., Download tap kiya / Playlist khola / Player open kiya]")
+            appendLine()
+            appendLine("--- App & Device Diagnostics ---")
+            appendLine("App: ${AppConstants.APP_NAME} v${AppConstants.VERSION_NAME} (${AppConstants.ORG_COPYRIGHT})")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            if (homeTheme.isNotBlank()) appendLine("Home Theme: $homeTheme")
+            if (engineVersion.isNotBlank()) appendLine("Extractor Engine: $engineVersion")
+        }
+
+        val gmailIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(AppConstants.FEEDBACK_EMAIL))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+            setPackage("com.google.android.gm")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val canOpenGmail = gmailIntent.resolveActivity(context.packageManager) != null
+        if (canOpenGmail) {
+            runCatching {
+                context.startActivity(gmailIntent)
+                return
+            }
+        }
+
+        // Fallback to any installed email client if Gmail app is disabled/missing
+        val fallbackIntent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:")
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(AppConstants.FEEDBACK_EMAIL))
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        runCatching {
+            val chooser = Intent.createChooser(fallbackIntent, "Send Bug Report via Gmail / Email").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }.onFailure {
+            android.widget.Toast.makeText(
+                context,
+                "Gmail ya Email app nahi mila. Email: ${AppConstants.FEEDBACK_EMAIL}",
+                android.widget.Toast.LENGTH_LONG
             ).show()
         }
     }

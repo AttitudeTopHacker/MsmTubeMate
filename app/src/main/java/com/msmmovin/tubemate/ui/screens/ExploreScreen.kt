@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
@@ -86,7 +87,6 @@ import com.msmmovin.tubemate.ui.components.GlassChip
 import com.msmmovin.tubemate.ui.components.OrgShimmerText
 import com.msmmovin.tubemate.ui.components.PRESET_SITE_ICONS
 import com.msmmovin.tubemate.ui.components.PlatformLogoBadge
-import com.msmmovin.tubemate.ui.components.PlatformLogoByKey
 import com.msmmovin.tubemate.ui.components.PresetGeneratedIcon
 import com.msmmovin.tubemate.ui.components.PrismPlayDropAppEmblem
 import com.msmmovin.tubemate.ui.theme.GlassPalette
@@ -163,32 +163,8 @@ fun ExploreScreen(
         }
     }
 
-    if (downloadSettings.homeLayoutStyle == "H3") {
-        StreamHubExploreLayout(
-            query = query,
-            queryContainsUrl = queryContainsUrl,
-            onQueryChange = onQueryChange,
-            onClearSearch = onClearSearch,
-            onPasteClick = ::handlePasteFromClipboard,
-            onSubmitClick = ::handleSubmitSearch,
-            clipboardUrl = clipboardUrl,
-            onDismissClipboard = onDismissClipboard,
-            onExtractUrl = onExtractUrl,
-            onSubmitQueryOrUrl = onSubmitQueryOrUrl,
-            searchResults = searchResults,
-            isSearching = isSearching,
-            searchError = searchError,
-            searchHistory = searchHistory,
-            onClearHistory = onClearHistory,
-            savedSites = savedSites,
-            youtubeSite = youtubeSite,
-            onOpenSiteBrowser = onOpenSiteBrowser,
-            onShowAddSiteDialog = { showAddSiteDialog = true },
-            onRemoveCustomSite = onRemoveCustomSite,
-            onOpenStatusSaver = onOpenStatusSaver
-        )
-    } else {
-        BentoGlassExploreLayout(
+    when (downloadSettings.homeLayoutStyle) {
+        "BENTO", "H2" -> BentoGlassExploreLayout(
             query = query,
             queryContainsUrl = queryContainsUrl,
             freeStorageText = freeStorageText,
@@ -214,6 +190,56 @@ fun ExploreScreen(
             onOpenStatusSaver = onOpenStatusSaver,
             onOpenDownloadSettings = onOpenDownloadSettings
         )
+
+        "STREAMHUB", "H3" -> StreamHubExploreLayout(
+            query = query,
+            queryContainsUrl = queryContainsUrl,
+            onQueryChange = onQueryChange,
+            onClearSearch = onClearSearch,
+            onPasteClick = ::handlePasteFromClipboard,
+            onSubmitClick = ::handleSubmitSearch,
+            clipboardUrl = clipboardUrl,
+            onDismissClipboard = onDismissClipboard,
+            onExtractUrl = onExtractUrl,
+            onSubmitQueryOrUrl = onSubmitQueryOrUrl,
+            searchResults = searchResults,
+            isSearching = isSearching,
+            searchError = searchError,
+            searchHistory = searchHistory,
+            onClearHistory = onClearHistory,
+            savedSites = savedSites,
+            youtubeSite = youtubeSite,
+            onOpenSiteBrowser = onOpenSiteBrowser,
+            onShowAddSiteDialog = { showAddSiteDialog = true },
+            onRemoveCustomSite = onRemoveCustomSite,
+            onOpenStatusSaver = onOpenStatusSaver
+        )
+
+        else -> AuroraHeroExploreLayout(
+            query = query,
+            queryContainsUrl = queryContainsUrl,
+            freeStorageText = freeStorageText,
+            onQueryChange = onQueryChange,
+            onClearSearch = onClearSearch,
+            onPasteClick = ::handlePasteFromClipboard,
+            onSubmitClick = ::handleSubmitSearch,
+            clipboardUrl = clipboardUrl,
+            onDismissClipboard = onDismissClipboard,
+            onExtractUrl = onExtractUrl,
+            onSubmitQueryOrUrl = onSubmitQueryOrUrl,
+            searchResults = searchResults,
+            isSearching = isSearching,
+            searchError = searchError,
+            searchHistory = searchHistory,
+            onClearHistory = onClearHistory,
+            savedSites = savedSites,
+            youtubeSite = youtubeSite,
+            onOpenSiteBrowser = onOpenSiteBrowser,
+            onShowAddSiteDialog = { showAddSiteDialog = true },
+            onRemoveCustomSite = onRemoveCustomSite,
+            onOpenStatusSaver = onOpenStatusSaver,
+            onOpenDownloadSettings = onOpenDownloadSettings
+        )
     }
 
     if (showAddSiteDialog) {
@@ -224,6 +250,428 @@ fun ExploreScreen(
                 showAddSiteDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun AuroraHeroExploreLayout(
+    query: String,
+    queryContainsUrl: String?,
+    freeStorageText: String,
+    onQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onPasteClick: () -> Unit,
+    onSubmitClick: () -> Unit,
+    clipboardUrl: String?,
+    onDismissClipboard: () -> Unit,
+    onExtractUrl: (String, Boolean) -> Unit,
+    onSubmitQueryOrUrl: (String) -> Unit,
+    searchResults: List<SearchResultItem>,
+    isSearching: Boolean,
+    searchError: String?,
+    searchHistory: List<String>,
+    onClearHistory: () -> Unit,
+    savedSites: List<SavedSite>,
+    youtubeSite: SavedSite,
+    onOpenSiteBrowser: (SavedSite) -> Unit,
+    onShowAddSiteDialog: () -> Unit,
+    onRemoveCustomSite: (String) -> Unit,
+    onOpenStatusSaver: () -> Unit,
+    onOpenDownloadSettings: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Aurora Header with Prism Badge + Shimmer ORG + WA Status & Storage Pill
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    PrismPlayDropAppEmblem(size = 38.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = AppConstants.APP_NAME,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = GlassPalette.TextPrimary,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        OrgShimmerText(fontSize = 10.sp, letterSpacing = 0.5.sp)
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenDownloadSettings)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = freeStorageText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GlassPalette.TextSecondary
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassPalette.EmeraldSuccess.copy(alpha = 0.18f))
+                            .border(1.dp, GlassPalette.EmeraldSuccess.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenStatusSaver)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "WA Status",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.EmeraldSuccess
+                        )
+                    }
+                }
+            }
+        }
+
+        // Aurora Hero Link & Playlist Grabber Card
+        item {
+            val heroShape = RoundedCornerShape(22.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(heroShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                GlassPalette.ElectricCyan.copy(alpha = 0.18f),
+                                GlassPalette.AzureBlue.copy(alpha = 0.14f),
+                                GlassPalette.NeonViolet.copy(alpha = 0.20f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = GlassPalette.ElectricCyan.copy(alpha = 0.45f),
+                        shape = heroShape
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Smart Link & Playlist Grabber",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = GlassPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(GlassPalette.ElectricCyan.copy(alpha = 0.18f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "4K • MP3 • 1000+",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.ElectricCyan
+                        )
+                    }
+                }
+
+                SearchAndPasteCapsule(
+                    query = query,
+                    queryContainsUrl = queryContainsUrl,
+                    onQueryChange = onQueryChange,
+                    onClearSearch = onClearSearch,
+                    onPasteClick = onPasteClick,
+                    onSubmitClick = onSubmitClick,
+                    cornerRadius = 16,
+                    compact = false
+                )
+            }
+        }
+
+        item {
+            ClipboardDetectBanner(
+                clipboardUrl = clipboardUrl,
+                onExtractUrl = { onExtractUrl(it, false) },
+                onDismissClipboard = onDismissClipboard
+            )
+        }
+
+        queryContainsUrl?.let { pastedLink ->
+            item {
+                LinkReadyPill(onClick = { onExtractUrl(pastedLink, false) })
+            }
+        }
+
+        // Single-Row Horizontal Quick Apps Rail
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Quick Apps",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassPalette.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlassPalette.ElectricCyan.copy(alpha = 0.14f))
+                            .clickable(onClick = onShowAddSiteDialog)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = GlassPalette.ElectricCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Custom Site",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.ElectricCyan
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    savedSites.forEach { site ->
+                        Column(
+                            modifier = Modifier
+                                .width(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenSiteBrowser(site) }
+                                .padding(vertical = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box {
+                                PlatformLogoBadge(site = site, size = 44.dp)
+                                if (site.isCustom) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(GlassPalette.CoralAccent)
+                                            .clickable { onRemoveCustomSite(site.id) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = site.name,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = GlassPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trending & Discovery Cards on Home when Idle
+        if (searchResults.isEmpty() && !isSearching) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Trending Now • Tap to Browse or Save",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = GlassPalette.TextPrimary
+                        )
+                        Text(
+                            text = "Load Feed ›",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GlassPalette.ElectricCyan,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSubmitQueryOrUrl("trending music videos 2026") }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    AuroraQuickPickRowCard(
+                        title = "YouTube 4K Player & Playlists",
+                        subtitle = "Open full-width browser window & grab up to 1000+ tracks",
+                        badge = "YT App",
+                        accentColors = listOf(Color(0xFFFF3B5C).copy(alpha = 0.42f), GlassPalette.NeonViolet.copy(alpha = 0.42f)),
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = { onOpenSiteBrowser(youtubeSite) }
+                    )
+
+                    AuroraQuickPickRowCard(
+                        title = "Trending 4K Videos & Chill Mixes",
+                        subtitle = "Fetch live YouTube MP4 & 320K MP3 tracks right here",
+                        badge = "Mix 50+",
+                        accentColors = listOf(GlassPalette.AzureBlue.copy(alpha = 0.42f), GlassPalette.ElectricCyan.copy(alpha = 0.34f)),
+                        icon = Icons.Rounded.MusicNote,
+                        onClick = { onSubmitQueryOrUrl("trending music videos 2026") }
+                    )
+                }
+            }
+        }
+
+        recentSearchesAndResultsSection(
+            searchHistory = searchHistory,
+            isSearching = isSearching,
+            searchError = searchError,
+            searchResults = searchResults,
+            useLargeStreamCards = false,
+            onQueryChange = onQueryChange,
+            onSubmitQueryOrUrl = onSubmitQueryOrUrl,
+            onClearHistory = onClearHistory,
+            onExtractUrl = onExtractUrl
+        )
+    }
+}
+
+@Composable
+private fun AuroraQuickPickRowCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    accentColors: List<Color>,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+        fillAlpha = 0.09f,
+        onClick = onClick,
+        contentPadding = PaddingValues(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 100.dp, height = 60.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.linearGradient(accentColors))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = badge,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassPalette.ElectricCyan
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GlassPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = GlassPalette.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(GlassPalette.ElectricCyan, GlassPalette.AzureBlue)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "Open",
+                    tint = GlassPalette.DeepMidnight,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -269,7 +717,7 @@ private fun BentoGlassExploreLayout(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // H2 Top Slim Header (Icon + Msm TubeMate + Shimmer ORG + Free Storage Pill)
+        // Bento Top Slim Header (Icon + Msm TubeMate + Shimmer ORG + Free Storage Pill)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -309,7 +757,7 @@ private fun BentoGlassExploreLayout(
             }
         }
 
-        // H2 Search Capsule Pill
+        // Bento Search Capsule Pill
         item {
             SearchAndPasteCapsule(
                 query = query,
@@ -336,7 +784,7 @@ private fun BentoGlassExploreLayout(
             }
         }
 
-        // H2 Asymmetric Bento Row 1: YouTube App Hero + Stacked (WA Status & 1-Tap Paste)
+        // Asymmetric Bento Row: YouTube App Hero + Stacked (WA Status & 1-Tap Paste)
         item {
             Row(
                 modifier = Modifier
@@ -519,7 +967,7 @@ private fun BentoGlassExploreLayout(
             }
         }
 
-        // H2 Bento Social Strip: More Platforms + Add Custom Site
+        // Bento Social Strip: More Platforms + Add Custom Site
         item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -618,7 +1066,7 @@ private fun BentoGlassExploreLayout(
             }
         }
 
-        // H2 Bottom Bento Card: Default Engine Mode (NO GitHub card on Main Page!)
+        // Bottom Bento Card: Default Engine Mode (No GitHub card on Main Page)
         item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -731,7 +1179,7 @@ private fun StreamHubExploreLayout(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // H3 Unified Top Header + Search Bar + WA Pill
+        // StreamHub Unified Top Header + Search Bar + WA Pill
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -783,7 +1231,7 @@ private fun StreamHubExploreLayout(
             }
         }
 
-        // H3 Horizontal Platform Icon Pill Bar
+        // StreamHub Horizontal Platform Icon Pill Bar
         item {
             Row(
                 modifier = Modifier
@@ -850,7 +1298,7 @@ private fun StreamHubExploreLayout(
             }
         }
 
-        // H3 Category Tabs with Cyan Bottom Indicator
+        // StreamHub Category Tabs with Cyan Bottom Indicator
         item {
             Column {
                 Row(

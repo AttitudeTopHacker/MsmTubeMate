@@ -83,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastFailedPlaylistFlag: Boolean = false
     private var extractJob: Job? = null
 
+    val lastFailedUrlSnapshot: String?
+        get() = lastFailedUrl
+
     private val _engineVersion = MutableStateFlow("Checking...")
     val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
 

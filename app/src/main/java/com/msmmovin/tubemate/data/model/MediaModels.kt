@@ -128,7 +128,7 @@ data class DownloadSettings(
     val wifiOnly: Boolean = false,
     val fastFragmentDownload: Boolean = true,
     val autoDetectClipboard: Boolean = true,
-    val homeLayoutStyle: String = "H2" // "H2" = Bento Glass (Default), "H3" = StreamHub Feed
+    val homeLayoutStyle: String = "AURORA" // "AURORA" (Default), "BENTO", "STREAMHUB"
 )
 
 data class LowStorageBannerState(

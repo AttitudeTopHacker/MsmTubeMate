@@ -37,7 +37,7 @@ class LocalStorageManager(private val context: Context) {
         private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         private val KEY_FAST_FRAGMENT = booleanPreferencesKey("fast_fragment_download")
         private val KEY_AUTO_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
-        private val KEY_HOME_LAYOUT_STYLE = stringPreferencesKey("home_layout_style")
+        private val KEY_HOME_LAYOUT_THEME = stringPreferencesKey("home_layout_theme")
         private val KEY_WA_TREE_URI = stringPreferencesKey("wa_tree_uri")
         private val KEY_WAB_TREE_URI = stringPreferencesKey("wab_tree_uri")
         private val KEY_LAST_YTDLP_UPDATE = longPreferencesKey("last_ytdlp_update_ms")
@@ -66,7 +66,11 @@ class LocalStorageManager(private val context: Context) {
     }
 
     private fun normalizeHomeLayout(raw: String?): String {
-        return if (raw == "H3") "H3" else "H2"
+        return when (raw) {
+            "BENTO", "H2" -> "BENTO"
+            "STREAMHUB", "H3" -> "STREAMHUB"
+            else -> "AURORA"
+        }
     }
 
     val downloadSettingsFlow: Flow<DownloadSettings> = context.dataStore.data.map { prefs ->
@@ -78,7 +82,7 @@ class LocalStorageManager(private val context: Context) {
             wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
             fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
             autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true,
-            homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_STYLE])
+            homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_THEME])
         )
     }
 
@@ -102,7 +106,7 @@ class LocalStorageManager(private val context: Context) {
                 wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
                 fastFragmentDownload = prefs[KEY_FAST_FRAGMENT] ?: true,
                 autoDetectClipboard = prefs[KEY_AUTO_CLIPBOARD] ?: true,
-                homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_STYLE])
+                homeLayoutStyle = normalizeHomeLayout(prefs[KEY_HOME_LAYOUT_THEME])
             )
             val updated = transform(current)
             prefs[KEY_DEFAULT_VIDEO_QUALITY] = updated.defaultVideoQuality
@@ -112,7 +116,7 @@ class LocalStorageManager(private val context: Context) {
             prefs[KEY_WIFI_ONLY] = updated.wifiOnly
             prefs[KEY_FAST_FRAGMENT] = updated.fastFragmentDownload
             prefs[KEY_AUTO_CLIPBOARD] = updated.autoDetectClipboard
-            prefs[KEY_HOME_LAYOUT_STYLE] = normalizeHomeLayout(updated.homeLayoutStyle)
+            prefs[KEY_HOME_LAYOUT_THEME] = normalizeHomeLayout(updated.homeLayoutStyle)
         }
     }
 

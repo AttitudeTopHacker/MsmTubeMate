@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Star
@@ -35,8 +37,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +54,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
@@ -448,15 +456,21 @@ fun HomeLayoutSelectorCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val normalizedSelected = when (selectedStyle) {
+                    "BENTO", "H2" -> "BENTO"
+                    "STREAMHUB", "H3" -> "STREAMHUB"
+                    else -> "AURORA"
+                }
                 val layouts = listOf(
-                    Triple("H2", "H2 • Bento Glass", "Default Dashboard") to Icons.Rounded.GridView,
-                    Triple("H3", "H3 • StreamHub", "YouTube Feed First") to Icons.Rounded.ViewAgenda
+                    Triple("AURORA", "Aurora Hero", "Default") to Icons.Rounded.AutoAwesome,
+                    Triple("BENTO", "Bento Glass", "Dashboard") to Icons.Rounded.GridView,
+                    Triple("STREAMHUB", "StreamHub", "Video Feed") to Icons.Rounded.ViewAgenda
                 )
                 layouts.forEach { (spec, iconVec) ->
                     val (key, title, sub) = spec
-                    val isSelected = selectedStyle != "H3" && key == "H2" || selectedStyle == key
+                    val isSelected = normalizedSelected == key
                     val shape = RoundedCornerShape(14.dp)
                     Column(
                         modifier = Modifier
@@ -472,30 +486,28 @@ fun HomeLayoutSelectorCard(
                                 shape = shape
                             )
                             .clickable { onSelectStyle(key) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = iconVec,
-                                contentDescription = null,
-                                tint = if (isSelected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = title,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) GlassPalette.ElectricCyan else GlassPalette.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(
+                            imageVector = iconVec,
+                            contentDescription = null,
+                            tint = if (isSelected) GlassPalette.ElectricCyan else GlassPalette.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = title,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) GlassPalette.ElectricCyan else GlassPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = sub,
                             fontSize = 10.sp,
-                            color = GlassPalette.TextSecondary,
+                            color = if (isSelected) GlassPalette.ElectricCyan.copy(alpha = 0.85f) else GlassPalette.TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -507,8 +519,13 @@ fun HomeLayoutSelectorCard(
 }
 
 @Composable
-fun GitHubDeveloperProfileCard(modifier: Modifier = Modifier) {
+fun GitHubDeveloperProfileCard(
+    engineVersion: String = "",
+    homeThemeName: String = "",
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
+    var avatarLoaded by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
@@ -543,7 +560,7 @@ fun GitHubDeveloperProfileCard(modifier: Modifier = Modifier) {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(15.dp))
                         .background(
                             Brush.linearGradient(
@@ -559,7 +576,19 @@ fun GitHubDeveloperProfileCard(modifier: Modifier = Modifier) {
                         .background(Color(0xFF090D16)),
                     contentAlignment = Alignment.Center
                 ) {
-                    GitHubOctocatMark(size = 24.dp, tint = GlassPalette.ElectricCyan)
+                    if (!avatarLoaded) {
+                        GitHubOctocatMark(size = 24.dp, tint = GlassPalette.ElectricCyan)
+                    }
+                    AsyncImage(
+                        model = AppConstants.GITHUB_AVATAR_URL,
+                        contentDescription = "@${AppConstants.GITHUB_HANDLE}",
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { avatarLoaded = true },
+                        onError = { avatarLoaded = false },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(if (avatarLoaded) 1f else 0f)
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -673,6 +702,46 @@ fun GitHubDeveloperProfileCard(modifier: Modifier = Modifier) {
                         modifier = Modifier.size(12.dp)
                     )
                 }
+            }
+
+            // Bug Report via Official Gmail App (pre-filled letter)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(GlassPalette.CoralAccent.copy(alpha = 0.14f))
+                    .border(1.dp, GlassPalette.CoralAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        UrlAndFileUtils.openBugReportInGmail(
+                            context = context,
+                            engineVersion = engineVersion,
+                            homeTheme = homeThemeName
+                        )
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    tint = GlassPalette.CoralAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Report App Bug / Feedback (Gmail)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GlassPalette.TextPrimary
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = GlassPalette.CoralAccent,
+                    modifier = Modifier.size(12.dp)
+                )
             }
         }
     }
