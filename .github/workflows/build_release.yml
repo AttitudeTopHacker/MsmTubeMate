@@ -34,6 +34,20 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x gradlew
 
+      - name: Bundle arm64-v8a libc++_shared.so for FFmpeg
+        run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          LIBCXX=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" /usr/local/lib/android/sdk -path "*/aarch64-linux-android/libc++_shared.so" 2>/dev/null | head -n 1 || true)
+          if [ -z "$LIBCXX" ]; then
+            LIBCXX=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -path "*arm64-v8a/libc++_shared.so" 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -n "$LIBCXX" ] && [ -f "$LIBCXX" ]; then
+            cp -f "$LIBCXX" app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+            echo "::notice::Bundled arm64-v8a libc++_shared.so from $LIBCXX"
+          else
+            echo "::warning::Could not locate NDK libc++_shared.so for arm64-v8a"
+          fi
+
       - name: Build arm64-v8a Release APK
         run: |
           set -o pipefail
@@ -77,10 +91,10 @@ jobs:
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's Included\n"
               "- **In-App YouTube Browser + Floating Download FAB** (Videos, Shorts, Playlists)\n"
-              "- **Fixed YouTube Copy-Paste & Clipboard Detection** + **Instant Paste Button**\n"
-              "- **System Share Sheet Popup** with clear **Video (MP4)** & **Audio (MP3/M4A)** sections\n"
-              "- **Automatic yt-dlp Engine Update + Fast oEmbed Metadata Fallback**\n"
-              "- **Snaptube-Style Download Settings & Download Items Manager**"
+              "- **Multi-Chunk Range Downloader with Live Speed & ETA** (Eliminates 2% stall)\n"
+              "- **Fixed FFmpeg Runtime (`libc++_shared.so` + library paths)** & **QuickJS Fast Start**\n"
+              "- **Real Video Format & Codec Detection** (H.264 MP4, VP9 WebM, HEVC, AV1 — no forced MPEG-4)\n"
+              "- **Playlist Quality Cap & Strict Series Queue** (Downloads exact or top available quality)"
           )
 
           def api(url, method="GET", payload=None):

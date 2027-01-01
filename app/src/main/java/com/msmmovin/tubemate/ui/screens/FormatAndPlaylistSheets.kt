@@ -305,7 +305,7 @@ fun FormatPickerContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Video Formats (MP4 • Available Qualities)",
+                    text = "Video Formats (Real Stream Formats)",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = GlassPalette.TextPrimary

@@ -7,15 +7,25 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import com.msmmovin.tubemate.data.model.MediaCategory
 import com.msmmovin.tubemate.data.model.MediaFormatOption
+import com.yausername.ffmpeg.FFmpeg
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
+import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 object DirectMediaDownloader {
 
     private const val BUFFER_BYTES = 64 * 1024
+    private const val CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB GoogleVideo range chunks
+    private const val MULTI_CONN_MIN_BYTES = 4L * 1024L * 1024L
+    private const val CONCURRENT_CHUNKS = 3
     private const val DEFAULT_UA =
         "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
@@ -25,24 +35,29 @@ object DirectMediaDownloader {
         stagingDir: File,
         safeTitle: String,
         isCanceled: () -> Boolean,
-        onProgress: (progress01: Float, detail: String) -> Unit
+        onProgress: (progress01: Float, etaSeconds: Long, detail: String) -> Unit
     ): File {
         val ua = format.directUserAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_UA
 
         if (format.category == MediaCategory.AUDIO) {
             val audioUrl = format.directAudioUrl
                 ?: throw IllegalStateException("No direct audio stream available")
-            val rawAudio = File(stagingDir, "${safeTitle}_raw.m4a")
-            downloadWithResume(
+            val audioInExt = if ("webm" in format.directAudioMimeType.orEmpty().lowercase()) "webm" else "m4a"
+            val rawAudio = File(stagingDir, "${safeTitle}_raw.$audioInExt")
+            downloadChunkedWithResume(
                 url = audioUrl,
                 userAgent = ua,
                 destFile = rawAudio,
                 isCanceled = isCanceled
-            ) { pct ->
-                onProgress((pct * 0.85f).coerceIn(0.02f, 0.85f), "Downloading audio ${(pct * 100).toInt()}%")
+            ) { pct, eta, speed ->
+                val detail = buildString {
+                    append("Downloading audio ${(pct * 100).toInt()}%")
+                    if (speed.isNotBlank()) append(" • $speed")
+                }
+                onProgress((pct * 0.85f).coerceIn(0.03f, 0.85f), eta, detail)
             }
 
-            if (format.extension.equals("m4a", ignoreCase = true)) {
+            if (format.extension.equals("m4a", ignoreCase = true) && audioInExt == "m4a") {
                 val outM4a = File(stagingDir, "$safeTitle.m4a")
                 rawAudio.renameTo(outM4a)
                 if (!outM4a.exists() || outM4a.length() == 0L) {
@@ -51,7 +66,21 @@ object DirectMediaDownloader {
                 return outM4a
             }
 
-            onProgress(0.90f, "Converting to MP3...")
+            if (format.extension.equals("m4a", ignoreCase = true)) {
+                onProgress(0.90f, -1L, "Converting to M4A...")
+                val outM4a = File(stagingDir, "$safeTitle.m4a")
+                runFfmpeg(
+                    context = context,
+                    args = listOf("-y", "-i", rawAudio.absolutePath, "-vn", "-c:a", "aac", "-b:a", "192k", outM4a.absolutePath)
+                )
+                rawAudio.delete()
+                if (!outM4a.exists() || outM4a.length() == 0L) {
+                    throw IllegalStateException("M4A conversion failed")
+                }
+                return outM4a
+            }
+
+            onProgress(0.90f, -1L, "Converting to MP3...")
             val outMp3 = File(stagingDir, "$safeTitle.mp3")
             val bitrate = format.audioQualityArg ?: "128K"
             runFfmpeg(
@@ -69,179 +98,363 @@ object DirectMediaDownloader {
         val videoUrl = format.directVideoUrl
             ?: throw IllegalStateException("No direct video stream available")
         val audioUrl = format.directAudioUrl
+        val videoIsWebm = "webm" in format.directVideoMimeType.orEmpty().lowercase() ||
+            format.extension.equals("webm", ignoreCase = true)
 
         if (audioUrl.isNullOrBlank()) {
-            // Combined audio+video stream
-            val outMp4 = File(stagingDir, "$safeTitle.mp4")
-            downloadWithResume(
+            val combinedExt = if (videoIsWebm) "webm" else format.extension.ifBlank { "mp4" }
+            val outCombined = File(stagingDir, "$safeTitle.$combinedExt")
+            downloadChunkedWithResume(
                 url = videoUrl,
                 userAgent = ua,
-                destFile = outMp4,
+                destFile = outCombined,
                 isCanceled = isCanceled
-            ) { pct ->
-                onProgress(pct.coerceIn(0.02f, 0.98f), "Downloading video ${(pct * 100).toInt()}%")
+            ) { pct, eta, speed ->
+                val detail = buildString {
+                    append("Downloading video ${(pct * 100).toInt()}%")
+                    if (speed.isNotBlank()) append(" • $speed")
+                }
+                onProgress(pct.coerceIn(0.03f, 0.98f), eta, detail)
             }
-            if (!outMp4.exists() || outMp4.length() == 0L) {
+            if (!outCombined.exists() || outCombined.length() == 0L) {
                 throw IllegalStateException("Downloaded video file is empty")
             }
-            return outMp4
+            return outCombined
         }
 
         // Separate video + audio streams
-        val videoExt = if ("webm" in format.directVideoMimeType.orEmpty().lowercase()) "webm" else "mp4"
-        val videoPart = File(stagingDir, "${safeTitle}_video.$videoExt")
-        val audioPart = File(stagingDir, "${safeTitle}_audio.m4a")
-        val outMp4 = File(stagingDir, "$safeTitle.mp4")
+        val videoExt = if (videoIsWebm) "webm" else "mp4"
+        val audioIsWebm = "webm" in format.directAudioMimeType.orEmpty().lowercase()
+        val audioExt = if (audioIsWebm) "webm" else "m4a"
+        val targetExt = when {
+            videoExt == "webm" && audioExt == "webm" -> "webm"
+            format.extension.equals("webm", ignoreCase = true) && videoExt == "webm" -> "webm"
+            else -> "mp4"
+        }
 
-        downloadWithResume(
+        val videoPart = File(stagingDir, "${safeTitle}_video.$videoExt")
+        val audioPart = File(stagingDir, "${safeTitle}_audio.$audioExt")
+        val outFile = File(stagingDir, "$safeTitle.$targetExt")
+
+        downloadChunkedWithResume(
             url = videoUrl,
             userAgent = ua,
             destFile = videoPart,
             isCanceled = isCanceled
-        ) { pct ->
-            onProgress((pct * 0.55f).coerceIn(0.02f, 0.55f), "Downloading video ${(pct * 100).toInt()}%")
+        ) { pct, eta, speed ->
+            val detail = buildString {
+                append("Downloading video ${(pct * 100).toInt()}%")
+                if (speed.isNotBlank()) append(" • $speed")
+            }
+            onProgress((0.03f + pct * 0.57f).coerceIn(0.03f, 0.60f), eta, detail)
         }
 
-        downloadWithResume(
+        downloadChunkedWithResume(
             url = audioUrl,
             userAgent = ua,
             destFile = audioPart,
             isCanceled = isCanceled
-        ) { pct ->
-            onProgress((0.55f + pct * 0.35f).coerceIn(0.55f, 0.90f), "Downloading audio ${(pct * 100).toInt()}%")
+        ) { pct, eta, speed ->
+            val detail = buildString {
+                append("Downloading audio ${(pct * 100).toInt()}%")
+                if (speed.isNotBlank()) append(" • $speed")
+            }
+            onProgress((0.60f + pct * 0.30f).coerceIn(0.60f, 0.90f), eta, detail)
         }
 
-        onProgress(0.93f, "Merging video & audio (faststart)...")
+        onProgress(0.93f, -1L, "Merging video & audio...")
 
-        // Primary: FFmpeg copy + faststart preserves exact B-frame PTS/DTS & proper A/V interleaving (zero lag!)
+        // Primary: FFmpeg copy preserves exact B-frame timestamps & native container (zero lag!)
+        val copyArgs = buildList {
+            add("-y")
+            add("-i"); add(videoPart.absolutePath)
+            add("-i"); add(audioPart.absolutePath)
+            add("-c"); add("copy")
+            if (targetExt == "mp4") {
+                add("-movflags"); add("+faststart")
+            }
+            add(outFile.absolutePath)
+        }
         var mergedOk = runCatching {
-            runFfmpeg(
-                context = context,
-                args = listOf(
-                    "-y",
-                    "-i", videoPart.absolutePath,
-                    "-i", audioPart.absolutePath,
-                    "-c", "copy",
-                    "-movflags", "+faststart",
-                    outMp4.absolutePath
-                )
-            )
-            outMp4.exists() && outMp4.length() > 0L
+            runFfmpeg(context = context, args = copyArgs)
+            outFile.exists() && outFile.length() > 0L
         }.getOrDefault(false)
 
         if (!mergedOk) {
-            outMp4.delete()
+            outFile.delete()
+            val compatArgs = buildList {
+                add("-y")
+                add("-i"); add(videoPart.absolutePath)
+                add("-i"); add(audioPart.absolutePath)
+                add("-c:v"); add("copy")
+                add("-c:a"); add(if (targetExt == "webm") "libopus" else "aac")
+                if (targetExt == "mp4") {
+                    add("-movflags"); add("+faststart")
+                }
+                add(outFile.absolutePath)
+            }
             mergedOk = runCatching {
-                runFfmpeg(
-                    context = context,
-                    args = listOf(
-                        "-y",
-                        "-i", videoPart.absolutePath,
-                        "-i", audioPart.absolutePath,
-                        "-c:v", "copy",
-                        "-c:a", "aac",
-                        "-movflags", "+faststart",
-                        outMp4.absolutePath
-                    )
-                )
-                outMp4.exists() && outMp4.length() > 0L
+                runFfmpeg(context = context, args = compatArgs)
+                outFile.exists() && outFile.length() > 0L
             }.getOrDefault(false)
         }
 
-        // Last-resort Android MediaMuxer fallback only if FFmpeg unavailable
-        if (!mergedOk && videoExt == "mp4") {
-            outMp4.delete()
+        // Last-resort Android MediaMuxer fallback when source video is MP4 H.264/HEVC + M4A AAC
+        if (!mergedOk && targetExt == "mp4" && videoExt == "mp4" && audioExt == "m4a") {
+            outFile.delete()
             runCatching {
-                muxMp4AndM4a(videoPart, audioPart, outMp4)
+                muxMp4AndM4a(videoPart, audioPart, outFile)
             }
         }
 
         videoPart.delete()
         audioPart.delete()
-        if (!outMp4.exists() || outMp4.length() == 0L) {
+        if (!outFile.exists() || outFile.length() == 0L) {
             throw IllegalStateException("Merged video output missing")
         }
-        return outMp4
+        return outFile
     }
 
-    private fun downloadWithResume(
+    private fun downloadChunkedWithResume(
         url: String,
         userAgent: String,
         destFile: File,
         isCanceled: () -> Boolean,
-        onPct: (Float) -> Unit
+        onProgress: (pct01: Float, etaSeconds: Long, speedText: String) -> Unit
     ) {
         destFile.parentFile?.mkdirs()
         if (destFile.exists()) destFile.delete()
 
-        var downloaded = 0L
-        var totalBytes = -1L
-        var retries = 0
+        val startMs = System.currentTimeMillis()
+        val lastEmitMs = AtomicLong(0L)
+        val downloaded = AtomicLong(0L)
 
-        while (true) {
-            if (isCanceled()) throw IllegalStateException("Canceled")
+        fun emitStats(totalBytes: Long, force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            val prev = lastEmitMs.get()
+            if (!force && now - prev < 180L) return
+            if (!force && !lastEmitMs.compareAndSet(prev, now)) return
 
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 20000
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Accept-Encoding", "identity")
-                if (downloaded > 0L) {
-                    setRequestProperty("Range", "bytes=$downloaded-")
+            val done = downloaded.get()
+            val elapsedSec = maxOf(0.25, (now - startMs) / 1000.0)
+            val bytesPerSec = done.toDouble() / elapsedSec
+            val speedText = if (done > 32 * 1024L) formatTransferSpeed(bytesPerSec) else ""
+            val pct = if (totalBytes > 0L) (done.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0.35f
+            val eta = if (totalBytes > 0L && bytesPerSec > 2048.0) {
+                ((totalBytes - done).coerceAtLeast(0L) / bytesPerSec).toLong().coerceAtLeast(1L)
+            } else -1L
+            onProgress(pct, eta, speedText)
+        }
+
+        // Probe and stream Chunk 0 immediately with 2MB Range header so GoogleVideo avoids un-ranged throttle
+        val firstEnd = CHUNK_BYTES - 1L
+        val firstConn = openRangeConnection(url, userAgent, rangeStart = 0L, rangeEnd = firstEnd)
+        val code: Int
+        val totalBytes: Long
+
+        try {
+            code = firstConn.responseCode
+            if (code !in 200..299 && code != 206) {
+                throw IllegalStateException("HTTP $code")
+            }
+
+            totalBytes = if (code == 206) {
+                parseContentRangeTotal(firstConn.getHeaderField("Content-Range"))
+                    ?: firstConn.getHeaderField("Content-Length")?.toLongOrNull()
+                    ?: -1L
+            } else {
+                firstConn.getHeaderField("Content-Length")?.toLongOrNull()
+                    ?: firstConn.contentLength.toLong().takeIf { it > 0L }
+                    ?: -1L
+            }
+
+            val buf = ByteArray(BUFFER_BYTES)
+            firstConn.inputStream.use { input ->
+                FileOutputStream(destFile, false).use { output ->
+                    while (true) {
+                        if (isCanceled()) throw IllegalStateException("Canceled")
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n > 0) {
+                            output.write(buf, 0, n)
+                            downloaded.addAndGet(n.toLong())
+                            emitStats(totalBytes)
+                        }
+                    }
+                }
+            }
+        } finally {
+            firstConn.disconnect()
+        }
+
+        val initialWritten = downloaded.get()
+        if (code == 206 && totalBytes > initialWritten) {
+            RandomAccessFile(destFile, "rw").use { it.setLength(totalBytes) }
+
+            val chunkQueue = ConcurrentLinkedQueue<Pair<Long, Long>>()
+            var cursor = initialWritten
+            while (cursor < totalBytes) {
+                val chunkEnd = minOf(totalBytes - 1L, cursor + CHUNK_BYTES - 1L)
+                chunkQueue.add(cursor to chunkEnd)
+                cursor = chunkEnd + 1L
+            }
+
+            val workerCount = if (totalBytes >= MULTI_CONN_MIN_BYTES && chunkQueue.size > 1) {
+                minOf(CONCURRENT_CHUNKS, chunkQueue.size)
+            } else 1
+
+            val failure = AtomicReference<Throwable?>(null)
+            if (workerCount == 1) {
+                while (failure.get() == null && !isCanceled()) {
+                    val range = chunkQueue.poll() ?: break
+                    try {
+                        downloadSingleRangeChunk(
+                            url = url,
+                            userAgent = userAgent,
+                            destFile = destFile,
+                            rangeStart = range.first,
+                            rangeEnd = range.second,
+                            isCanceled = isCanceled,
+                            onBytesAdded = { added ->
+                                downloaded.addAndGet(added)
+                                emitStats(totalBytes)
+                            }
+                        )
+                    } catch (t: Throwable) {
+                        failure.compareAndSet(null, t)
+                    }
+                }
+            } else {
+                val executor = Executors.newFixedThreadPool(workerCount)
+                try {
+                    val futures = (0 until workerCount).map {
+                        executor.submit {
+                            while (failure.get() == null && !isCanceled()) {
+                                val range = chunkQueue.poll() ?: break
+                                try {
+                                    downloadSingleRangeChunk(
+                                        url = url,
+                                        userAgent = userAgent,
+                                        destFile = destFile,
+                                        rangeStart = range.first,
+                                        rangeEnd = range.second,
+                                        isCanceled = isCanceled,
+                                        onBytesAdded = { added ->
+                                            downloaded.addAndGet(added)
+                                            emitStats(totalBytes)
+                                        }
+                                    )
+                                } catch (t: Throwable) {
+                                    failure.compareAndSet(null, t)
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    futures.forEach { f ->
+                        runCatching { f.get() }.onFailure { failure.compareAndSet(null, it) }
+                    }
+                } finally {
+                    executor.shutdownNow()
                 }
             }
 
+            if (isCanceled()) throw IllegalStateException("Canceled")
+            failure.get()?.let { throw it }
+        }
+
+        emitStats(totalBytes, force = true)
+    }
+
+    private fun downloadSingleRangeChunk(
+        url: String,
+        userAgent: String,
+        destFile: File,
+        rangeStart: Long,
+        rangeEnd: Long,
+        isCanceled: () -> Boolean,
+        onBytesAdded: (Long) -> Unit
+    ) {
+        var offsetInChunk = 0L
+        val expectedBytes = (rangeEnd - rangeStart) + 1L
+        var retries = 0
+
+        while (offsetInChunk < expectedBytes) {
+            if (isCanceled()) throw IllegalStateException("Canceled")
+            val reqStart = rangeStart + offsetInChunk
+            val conn = openRangeConnection(url, userAgent, reqStart, rangeEnd)
             try {
                 val code = conn.responseCode
                 if (code !in 200..299 && code != 206) {
                     throw IllegalStateException("HTTP $code")
                 }
-
-                if (totalBytes <= 0L) {
-                    val contentLen = conn.getHeaderField("Content-Length")?.toLongOrNull()
-                        ?: conn.contentLength.toLong()
-                    totalBytes = if (code == 206 && downloaded > 0L && contentLen > 0L) {
-                        downloaded + contentLen
-                    } else if (contentLen > 0L) {
-                        contentLen
-                    } else -1L
-                }
-
-                val append = code == 206 && downloaded > 0L
                 val buf = ByteArray(BUFFER_BYTES)
-                conn.inputStream.use { input ->
-                    FileOutputStream(destFile, append).use { output ->
-                        while (true) {
+                RandomAccessFile(destFile, "rw").use { raf ->
+                    raf.seek(reqStart)
+                    conn.inputStream.use { input ->
+                        while (offsetInChunk < expectedBytes) {
                             if (isCanceled()) throw IllegalStateException("Canceled")
-                            val n = input.read(buf)
+                            val remaining = (expectedBytes - offsetInChunk).toInt()
+                            val n = input.read(buf, 0, minOf(buf.size, remaining))
                             if (n < 0) break
                             if (n > 0) {
-                                output.write(buf, 0, n)
-                                downloaded += n
-                                if (totalBytes > 0L) {
-                                    onPct((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
-                                } else {
-                                    onPct(0.35f)
-                                }
+                                raf.write(buf, 0, n)
+                                offsetInChunk += n
+                                onBytesAdded(n.toLong())
                             }
                         }
                     }
                 }
-                if (totalBytes <= 0L || downloaded >= totalBytes) {
-                    onPct(1f)
-                    break
+                if (offsetInChunk < expectedBytes) {
+                    throw IllegalStateException("Truncated chunk at $offsetInChunk/$expectedBytes")
                 }
-            } catch (e: Throwable) {
-                if (isCanceled() || retries >= 3 || "HTTP 403" in e.message.orEmpty() || "HTTP 404" in e.message.orEmpty()) {
-                    throw e
+            } catch (t: Throwable) {
+                if (isCanceled() || retries >= 2 || isNonRetryableHttp(t)) {
+                    throw t
                 }
                 retries++
             } finally {
                 conn.disconnect()
             }
+        }
+    }
+
+    private fun openRangeConnection(
+        url: String,
+        userAgent: String,
+        rangeStart: Long,
+        rangeEnd: Long?
+    ): HttpURLConnection {
+        return (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 7000
+            readTimeout = 9000
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Accept-Encoding", "identity")
+            val rangeSpec = if (rangeEnd != null) "bytes=$rangeStart-$rangeEnd" else "bytes=$rangeStart-"
+            setRequestProperty("Range", rangeSpec)
+        }
+    }
+
+    private fun parseContentRangeTotal(contentRange: String?): Long? {
+        if (contentRange.isNullOrBlank() || '/' !in contentRange) return null
+        return contentRange.substringAfterLast('/').trim().toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun isNonRetryableHttp(t: Throwable): Boolean {
+        val msg = t.message.orEmpty()
+        return "HTTP 401" in msg || "HTTP 403" in msg || "HTTP 404" in msg || "HTTP 410" in msg || "HTTP 429" in msg
+    }
+
+    private fun formatTransferSpeed(bytesPerSec: Double): String {
+        if (bytesPerSec <= 0.0) return ""
+        val mb = bytesPerSec / (1024.0 * 1024.0)
+        return if (mb >= 1.0) {
+            String.format(Locale.US, "%.1f MB/s", mb)
+        } else {
+            String.format(Locale.US, "%.0f KB/s", maxOf(1.0, bytesPerSec / 1024.0))
         }
     }
 
@@ -332,15 +545,31 @@ object DirectMediaDownloader {
 
     private fun runFfmpeg(context: Context, args: List<String>) {
         val nativeDir = context.applicationInfo.nativeLibraryDir
-        val ffmpeg = File(nativeDir, "libffmpeg.so")
-        if (!ffmpeg.exists()) {
-            throw IllegalStateException("FFmpeg binary missing")
+        val packagesDir = File(context.noBackupFilesDir, "youtubedl-android/packages")
+        val ffmpegUsrLib = File(packagesDir, "ffmpeg/usr/lib")
+        val pythonUsrLib = File(packagesDir, "python/usr/lib")
+        val extractedFfmpegBin = File(packagesDir, "ffmpeg/usr/bin/ffmpeg")
+
+        if (!ffmpegUsrLib.exists() && !extractedFfmpegBin.exists()) {
+            runCatching { FFmpeg.getInstance().init(context) }
         }
-        val cmd = listOf(ffmpeg.absolutePath) + args
+
+        val ffmpegBin = listOf(
+            File(nativeDir, "libffmpeg.so"),
+            extractedFfmpegBin
+        ).firstOrNull { it.exists() }
+            ?: throw IllegalStateException("FFmpeg binary missing")
+
+        val libPaths = buildList {
+            add(nativeDir)
+            if (ffmpegUsrLib.isDirectory) add(ffmpegUsrLib.absolutePath)
+            if (pythonUsrLib.isDirectory) add(pythonUsrLib.absolutePath)
+            System.getenv("LD_LIBRARY_PATH")?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.distinct().joinToString(":")
+
+        val cmd = listOf(ffmpegBin.absolutePath) + args
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-        val env = pb.environment()
-        val prevLd = env["LD_LIBRARY_PATH"].orEmpty()
-        env["LD_LIBRARY_PATH"] = if (prevLd.isBlank()) nativeDir else "$nativeDir:$prevLd"
+        pb.environment()["LD_LIBRARY_PATH"] = libPaths
         val proc = pb.start()
         val output = proc.inputStream.bufferedReader().readText()
         val exitCode = proc.waitFor()

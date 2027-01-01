@@ -72,6 +72,12 @@ object YouTubeInnerTubeExtractor {
         )
     )
 
+    data class VideoFormatMeta(
+        val containerExt: String,
+        val codecTag: String,
+        val codecPriority: Int
+    )
+
     private data class ParsedVideoStream(
         val itag: Int,
         val url: String,
@@ -79,10 +85,93 @@ object YouTubeInnerTubeExtractor {
         val bucket: Int,
         val isPortrait: Boolean,
         val hasAudio: Boolean,
-        val codecPriority: Int,
+        val meta: VideoFormatMeta,
         val fps: Int,
         val bitrate: Long,
         val contentLength: Long
+    )
+
+    fun parseVideoContainerAndCodec(vcodecOrMime: String, rawExt: String = ""): VideoFormatMeta {
+        val raw = vcodecOrMime.lowercase()
+        val extLower = rawExt.lowercase().trim()
+        val codecTag = when {
+            "avc1" in raw || "h264" in raw || "avc" in raw -> "H.264"
+            "vp9" in raw || "vp09" in raw -> "VP9"
+            "hev1" in raw || "hvc1" in raw || "hevc" in raw -> "HEVC"
+            "av01" in raw || "av1" in raw -> "AV1"
+            "mp4v" in raw -> "MPEG-4"
+            else -> ""
+        }
+        val container = when {
+            extLower in setOf("mp4", "webm", "mkv", "mov", "3gp", "m4v") -> extLower
+            "webm" in raw || codecTag == "VP9" -> "webm"
+            else -> "mp4"
+        }
+        val score = when (codecTag) {
+            "H.264" -> 4   // Hardware decoded everywhere, native MP4, zero lag
+            "VP9" -> 3     // Hardware VP9 on arm64 WebM
+            "HEVC" -> 2
+            "AV1" -> 1     // Avoid software-decoded AV1 lag whenever H.264/VP9 exists
+            else -> if (container == "mp4") 3 else 2
+        }
+        return VideoFormatMeta(containerExt = container, codecTag = codecTag, codecPriority = score)
+    }
+
+    fun buildPlaylistBatchPresets(): List<MediaFormatOption> = listOf(
+        MediaFormatOption(
+            id = "pl_360",
+            label = "360p Fast",
+            subtitle = "Up to 360p • H.264/MP4",
+            category = MediaCategory.VIDEO,
+            extension = "mp4",
+            ytDlpFormatSelector = "bestvideo[height<=360][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
+            isPrimary = true
+        ),
+        MediaFormatOption(
+            id = "pl_480",
+            label = "480p",
+            subtitle = "Up to 480p • H.264/MP4",
+            category = MediaCategory.VIDEO,
+            extension = "mp4",
+            ytDlpFormatSelector = "bestvideo[height<=480][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
+            isPrimary = true
+        ),
+        MediaFormatOption(
+            id = "pl_720",
+            label = "720p HD",
+            subtitle = "Up to 720p • H.264/MP4",
+            category = MediaCategory.VIDEO,
+            extension = "mp4",
+            ytDlpFormatSelector = "bestvideo[height<=720][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+            isPrimary = true
+        ),
+        MediaFormatOption(
+            id = "pl_1080",
+            label = "1080p Full HD",
+            subtitle = "Up to 1080p • H.264/MP4",
+            category = MediaCategory.VIDEO,
+            extension = "mp4",
+            ytDlpFormatSelector = "bestvideo[height<=1080][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            isPrimary = true
+        ),
+        MediaFormatOption(
+            id = "pl_1440",
+            label = "2K 1440p",
+            subtitle = "Up to 2K • Real Format",
+            category = MediaCategory.VIDEO,
+            extension = "auto",
+            ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
+            isPrimary = true
+        ),
+        MediaFormatOption(
+            id = "pl_2160",
+            label = "4K / Best",
+            subtitle = "Top Quality • Real Format",
+            category = MediaCategory.VIDEO,
+            extension = "auto",
+            ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio/best",
+            isPrimary = true
+        )
     )
 
     private data class ParsedAudioStream(
@@ -270,14 +359,7 @@ object YouTubeInnerTubeExtractor {
                         else -> 2160
                     }
 
-                    val codecScore = when {
-                        "avc1" in mime -> 4      // H.264: 100% hardware decode, zero lag
-                        "vp9" in mime || "vp09" in mime -> 3 // Hardware VP9 on arm64 phones
-                        "hev1" in mime || "hvc1" in mime -> 2
-                        "av01" in mime -> 1      // Avoid software-decoded AV1 lag whenever H.264/VP9 exists
-                        mime.startsWith("video/mp4") -> 3
-                        else -> 2
-                    }
+                    val meta = parseVideoContainerAndCodec(mime)
 
                     videoCandidates.add(
                         ParsedVideoStream(
@@ -287,7 +369,7 @@ object YouTubeInnerTubeExtractor {
                             bucket = bucket,
                             isPortrait = height > width && width > 0,
                             hasAudio = hasMuxedAudio,
-                            codecPriority = codecScore,
+                            meta = meta,
                             fps = obj.optInt("fps", 30),
                             bitrate = bitrate,
                             contentLength = len
@@ -302,21 +384,18 @@ object YouTubeInnerTubeExtractor {
 
         if (videoCandidates.isEmpty() && audioCandidates.isEmpty()) return null
 
-        val bestAudio = audioCandidates.maxWithOrNull(
-            compareBy<ParsedAudioStream>(
-                { it.isM4a },
-                { it.bitrate }
-            )
-        )
+        val bestMp4Audio = audioCandidates.filter { it.isM4a }.maxByOrNull { it.bitrate }
+        val bestWebmAudio = audioCandidates.filter { !it.isM4a && "webm" in it.mimeType }.maxByOrNull { it.bitrate }
+        val bestAnyAudio = bestMp4Audio ?: bestWebmAudio ?: audioCandidates.maxByOrNull { it.bitrate }
 
         val buckets = videoCandidates.groupBy { it.bucket }
         val videoFormats = buckets.keys.sorted().mapNotNull { bucket ->
             val streams = buckets[bucket].orEmpty()
-            // For <=1080p prefer H.264 MP4 so MediaMuxer works natively; if no bestAudio exists, require combined stream
-            val eligible = if (bestAudio == null) streams.filter { it.hasAudio } else streams
+            // If no adaptive audio exists, require a combined audio+video stream
+            val eligible = if (bestAnyAudio == null) streams.filter { it.hasAudio } else streams
             val best = eligible.maxWithOrNull(
                 compareBy<ParsedVideoStream>(
-                    { it.codecPriority },
+                    { it.meta.codecPriority },
                     { it.hasAudio && bucket <= 360 },
                     { it.fps >= 50 },
                     { it.bitrate }
@@ -333,17 +412,37 @@ object YouTubeInnerTubeExtractor {
                 1440 -> "2K 1440p"
                 else -> "4K 2160p"
             }
-            val fpsTag = if (best.fps >= 50) "60fps MP4" else "Video MP4"
-            val dimFilter = if (best.isPortrait) "width<=$bucket" else "height<=$bucket"
-            val selector = if (best.hasAudio) {
-                "${best.itag}/best[ext=mp4][$dimFilter]/best[$dimFilter]/best"
+
+            val matchedAudio = when {
+                best.hasAudio -> null
+                best.meta.containerExt == "webm" -> bestWebmAudio ?: bestMp4Audio ?: bestAnyAudio
+                else -> bestMp4Audio ?: bestAnyAudio
+            }
+            val realContainer = when {
+                best.hasAudio -> best.meta.containerExt
+                best.meta.containerExt == "webm" && matchedAudio != null && "webm" in matchedAudio.mimeType -> "webm"
+                best.meta.containerExt == "webm" -> "mp4"
+                else -> best.meta.containerExt
+            }
+            val containerUpper = realContainer.uppercase()
+            val codecAndContainer = if (best.meta.codecTag.isNotBlank()) {
+                "${best.meta.codecTag} • $containerUpper"
             } else {
-                "${best.itag}+bestaudio[ext=m4a]/${best.itag}+bestaudio/bestvideo[$dimFilter]+bestaudio/best"
+                containerUpper
+            }
+            val fpsTag = if (best.fps >= 50) "60fps • $codecAndContainer" else codecAndContainer
+
+            val dimFilter = if (best.isPortrait) "width<=$bucket" else "height<=$bucket"
+            val audioSelExt = if (realContainer == "webm") "webm" else "m4a"
+            val selector = if (best.hasAudio) {
+                "${best.itag}/best[ext=$realContainer][$dimFilter]/best[$dimFilter]/best"
+            } else {
+                "${best.itag}+bestaudio[ext=$audioSelExt]/${best.itag}+bestaudio/bestvideo[$dimFilter]+bestaudio/best"
             }
             val estSize = when {
                 best.contentLength > 0L && best.hasAudio -> best.contentLength
-                best.contentLength > 0L && bestAudio != null && bestAudio.contentLength > 0L ->
-                    best.contentLength + bestAudio.contentLength
+                best.contentLength > 0L && matchedAudio != null && matchedAudio.contentLength > 0L ->
+                    best.contentLength + matchedAudio.contentLength
                 best.contentLength > 0L -> best.contentLength
                 duration > 0L && best.bitrate > 0L -> (duration * best.bitrate) / 8L
                 else -> null
@@ -354,20 +453,21 @@ object YouTubeInnerTubeExtractor {
                 label = label,
                 subtitle = fpsTag,
                 category = MediaCategory.VIDEO,
-                extension = "mp4",
+                extension = realContainer,
                 ytDlpFormatSelector = selector,
                 estimatedSizeBytes = estSize,
                 isPrimary = true,
                 directVideoUrl = best.url,
-                directAudioUrl = if (best.hasAudio) null else bestAudio?.url,
+                directAudioUrl = matchedAudio?.url,
                 directUserAgent = client.userAgent,
-                directVideoMimeType = best.mimeType
+                directVideoMimeType = best.mimeType,
+                directAudioMimeType = matchedAudio?.mimeType
             )
         }
 
         val audioFormats = buildAudioFormatsWithDirect(
             durationSeconds = duration,
-            directAudio = bestAudio,
+            directAudio = bestMp4Audio ?: bestAnyAudio,
             userAgent = client.userAgent
         )
 
@@ -414,7 +514,8 @@ object YouTubeInnerTubeExtractor {
                 estimatedSizeBytes = estBytes(128, isDirectM4a = true),
                 isPrimary = true,
                 directAudioUrl = audioUrl,
-                directUserAgent = userAgent
+                directUserAgent = userAgent,
+                directAudioMimeType = directAudio?.mimeType
             ),
             MediaFormatOption(
                 id = "mp3_128",
@@ -428,7 +529,8 @@ object YouTubeInnerTubeExtractor {
                 estimatedSizeBytes = estBytes(128),
                 isPrimary = true,
                 directAudioUrl = audioUrl,
-                directUserAgent = userAgent
+                directUserAgent = userAgent,
+                directAudioMimeType = directAudio?.mimeType
             ),
             MediaFormatOption(
                 id = "mp3_70",
@@ -442,7 +544,8 @@ object YouTubeInnerTubeExtractor {
                 estimatedSizeBytes = estBytes(70),
                 isPrimary = false,
                 directAudioUrl = audioUrl,
-                directUserAgent = userAgent
+                directUserAgent = userAgent,
+                directAudioMimeType = directAudio?.mimeType
             ),
             MediaFormatOption(
                 id = "mp3_160",
@@ -456,7 +559,8 @@ object YouTubeInnerTubeExtractor {
                 estimatedSizeBytes = estBytes(160),
                 isPrimary = false,
                 directAudioUrl = audioUrl,
-                directUserAgent = userAgent
+                directUserAgent = userAgent,
+                directAudioMimeType = directAudio?.mimeType
             ),
             MediaFormatOption(
                 id = "mp3_320",
@@ -470,7 +574,8 @@ object YouTubeInnerTubeExtractor {
                 estimatedSizeBytes = estBytes(320),
                 isPrimary = false,
                 directAudioUrl = audioUrl,
-                directUserAgent = userAgent
+                directUserAgent = userAgent,
+                directAudioMimeType = directAudio?.mimeType
             )
         )
     }
@@ -569,62 +674,7 @@ object YouTubeInnerTubeExtractor {
             "YouTube Playlist (${entries.size} videos)"
         }
 
-        val batchVideoFormats = listOf(
-            MediaFormatOption(
-                id = "pl_360",
-                label = "360p Fast",
-                subtitle = "Up to 360p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_480",
-                label = "480p",
-                subtitle = "Up to 480p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_720",
-                label = "720p HD",
-                subtitle = "Up to 720p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_1080",
-                label = "1080p Full HD",
-                subtitle = "Up to 1080p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_1440",
-                label = "2K 1440p",
-                subtitle = "Up to 2K MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_2160",
-                label = "4K / Best",
-                subtitle = "Top quality up to 4K",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best",
-                isPrimary = true
-            )
-        )
+        val batchVideoFormats = buildPlaylistBatchPresets()
 
         return MediaExtractionResult(
             title = resolvedTitle,

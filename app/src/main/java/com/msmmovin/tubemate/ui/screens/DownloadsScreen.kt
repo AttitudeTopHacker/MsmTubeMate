@@ -638,21 +638,42 @@ private fun ActiveDownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val extTag = item.extension
+                        .takeIf { it.isNotBlank() && !it.equals("auto", ignoreCase = true) && !item.formatLabel.contains(it, ignoreCase = true) }
+                        ?.uppercase()
                     Text(
-                        text = "${item.platform} • ${item.formatLabel}",
+                        text = buildString {
+                            append(item.platform)
+                            append(" • ")
+                            append(item.formatLabel)
+                            if (!extTag.isNullOrBlank()) append(" ($extTag)")
+                        },
                         fontSize = 11.sp,
                         color = GlassPalette.TextSecondary
                     )
                     Text(
                         text = buildString {
-                            append(item.status.label)
-                            if (item.status == DownloadStatus.DOWNLOADING) {
-                                append(" ${(item.progress * 100).toInt()}%")
-                                if (item.etaSeconds > 0) append(" • ETA ${item.etaSeconds}s")
-                            } else if (item.status == DownloadStatus.FAILED && item.statusDetail.isNotBlank()) {
-                                append(": ${item.statusDetail}")
-                            } else if (item.status == DownloadStatus.QUEUED && item.statusDetail.isNotBlank()) {
-                                append(" • ${item.statusDetail}")
+                            when (item.status) {
+                                DownloadStatus.EXTRACTING -> {
+                                    append(item.statusDetail.ifBlank { item.status.label })
+                                }
+                                DownloadStatus.DOWNLOADING -> {
+                                    val speedPart = item.statusDetail.substringAfter("•", "").trim()
+                                    append("${item.status.label} ${(item.progress * 100).toInt()}%")
+                                    if (speedPart.isNotBlank() && ("/s" in speedPart)) {
+                                        append(" • $speedPart")
+                                    }
+                                    if (item.etaSeconds > 0) append(" • ETA ${item.etaSeconds}s")
+                                }
+                                DownloadStatus.FAILED -> {
+                                    append(item.status.label)
+                                    if (item.statusDetail.isNotBlank()) append(": ${item.statusDetail}")
+                                }
+                                DownloadStatus.QUEUED -> {
+                                    append(item.status.label)
+                                    if (item.statusDetail.isNotBlank()) append(" • ${item.statusDetail}")
+                                }
+                                else -> append(item.status.label)
                             }
                         },
                         fontSize = 11.sp,
@@ -772,8 +793,16 @@ private fun CompletedDownloadCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(3.dp))
+                val extLabel = item.extension
+                    .takeIf { it.isNotBlank() && !it.equals("auto", ignoreCase = true) && !item.formatLabel.contains(it, ignoreCase = true) }
+                    ?.uppercase()
                 Text(
-                    text = "${if (item.isAudio) "Audio" else "Video"} • ${item.formatLabel} • ${UrlAndFileUtils.formatBytes(item.fileSizeBytes)}",
+                    text = buildString {
+                        append(if (item.isAudio) "Audio" else "Video")
+                        append(" • ${item.formatLabel}")
+                        if (!extLabel.isNullOrBlank()) append(" ($extLabel)")
+                        append(" • ${UrlAndFileUtils.formatBytes(item.fileSizeBytes)}")
+                    },
                     fontSize = 11.sp,
                     color = GlassPalette.TextSecondary,
                     maxLines = 1,

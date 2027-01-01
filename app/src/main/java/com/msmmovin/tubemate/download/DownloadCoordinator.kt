@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.msmmovin.tubemate.config.AppConstants
 import com.msmmovin.tubemate.data.local.LocalStorageManager
@@ -109,7 +110,7 @@ class DownloadCoordinator(
                 title = entry.title,
                 sourceUrl = entry.url,
                 formatLabel = format.label,
-                extension = format.extension,
+                extension = format.extension.ifBlank { "auto" },
                 platform = platform.displayName,
                 thumbnailUrl = entry.thumbnailUrl,
                 isAudio = format.category == MediaCategory.AUDIO,
@@ -263,7 +264,7 @@ class DownloadCoordinator(
                         isCanceled = {
                             _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
                         }
-                    ) { progress, detail ->
+                    ) { progress, eta, detail ->
                         val isMerging = "Merging" in detail || "Converting" in detail
                         updateTask(taskId) {
                             if (it.status == DownloadStatus.CANCELED) {
@@ -271,17 +272,27 @@ class DownloadCoordinator(
                             } else {
                                 it.copy(
                                     status = if (isMerging) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING,
-                                    progress = progress.coerceIn(0.02f, 0.99f),
-                                    etaSeconds = -1L,
+                                    progress = progress.coerceIn(0.03f, 0.99f),
+                                    etaSeconds = eta,
                                     statusDetail = detail
                                 )
                             }
                         }
                     }
+                }.onFailure { err ->
+                    Log.w("DownloadCoordinator", "Direct download fallback for ${current.title}: ${err.message}")
                 }.getOrNull()
 
-                if (producedFile == null && resolvedLabel != format.label) {
-                    updateTask(taskId) { it.copy(formatLabel = format.label) }
+                if (producedFile == null) {
+                    updateTask(taskId) {
+                        if (it.status == DownloadStatus.CANCELED) it
+                        else it.copy(
+                            formatLabel = format.label,
+                            status = DownloadStatus.EXTRACTING,
+                            etaSeconds = -1L,
+                            statusDetail = "Connecting via engine..."
+                        )
+                    }
                 }
             }
 
@@ -301,15 +312,23 @@ class DownloadCoordinator(
                     processId = taskId,
                     fastFragments = fastFragments
                 ) { progress, eta, line ->
-                    val isMerging = "ffmpeg" in line.lowercase() ||
-                        "merging" in line.lowercase() ||
-                        "extractaudio" in line.lowercase()
+                    val lowerLine = line.lowercase()
+                    val isMerging = "ffmpeg" in lowerLine ||
+                        "merging" in lowerLine ||
+                        "extractaudio" in lowerLine
+                    val hasRealDownloadProgress = progress > 0f || eta > 0L || "[download]" in lowerLine
                     updateTask(taskId) {
                         if (it.status == DownloadStatus.CANCELED) {
                             it
+                        } else if (!isMerging && !hasRealDownloadProgress) {
+                            it.copy(
+                                status = DownloadStatus.EXTRACTING,
+                                etaSeconds = -1L,
+                                statusDetail = line.ifBlank { "Resolving real stream..." }.take(64)
+                            )
                         } else {
-                            val nextProgress = if (progress in 0f..100f) {
-                                (progress / 100f).coerceIn(0.02f, 0.99f)
+                            val nextProgress = if (progress > 0f && progress <= 100f) {
+                                (progress / 100f).coerceIn(0.03f, 0.99f)
                             } else {
                                 it.progress
                             }
@@ -348,7 +367,9 @@ class DownloadCoordinator(
                     progress = 1f,
                     etaSeconds = 0L,
                     filePath = publishedLocation,
-                    extension = producedFile.extension.ifBlank { format.extension },
+                    extension = producedFile.extension.ifBlank {
+                        format.extension.takeIf { ext -> ext.isNotBlank() && !ext.equals("auto", ignoreCase = true) } ?: "mp4"
+                    },
                     fileSizeBytes = fileSize,
                     statusDetail = "Saved"
                 )

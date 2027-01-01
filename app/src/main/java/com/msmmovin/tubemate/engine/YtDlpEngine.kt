@@ -31,7 +31,7 @@ class YtDlpEngine(
 
     companion object {
         private const val TAG = "YtDlpEngine"
-        private const val FALLBACK_PLAYER_ARGS = "youtube:player_client=android,tv"
+        private const val FALLBACK_PLAYER_ARGS = "youtube:player_client=tv,web_embedded,android"
     }
 
     private val initMutex = Mutex()
@@ -339,7 +339,7 @@ class YtDlpEngine(
                 isPlaylist = true,
                 playlistEntries = entries,
                 audioFormats = buildDefaultAudioFormats(0L),
-                videoFormats = buildPlaylistBatchVideoFormats()
+                videoFormats = YouTubeInnerTubeExtractor.buildPlaylistBatchPresets()
             )
         } else {
             val duration = root.optLong("duration", 0L)
@@ -400,43 +400,24 @@ class YtDlpEngine(
                 }
             } else {
                 addOption("-f", selector)
-                addOption("--merge-output-format", "mp4")
+                val extLower = format.extension.lowercase()
+                if ((extLower == "mp4" && !format.id.startsWith("pl_")) || extLower == "webm") {
+                    addOption("--merge-output-format", extLower)
+                }
             }
         }
 
+        val isYouTube = PlatformType.detect(url) == PlatformType.YOUTUBE
         try {
+            // Enable QuickJS immediately on Attempt 1 for YouTube to skip slow failed retries at 2%
             YoutubeDL.getInstance().execute(
-                buildRequest(format.ytDlpFormatSelector, fastFragments, enableRemoteEjs = false, null),
+                buildRequest(format.ytDlpFormatSelector, fastFragments, enableRemoteEjs = isYouTube, null),
                 processId,
                 onProgress
             )
             return
         } catch (firstErr: Throwable) {
             Log.w(TAG, "Download attempt 1 failed: ${firstErr.message}")
-
-            if (!sessionAutoUpdated) {
-                val updated = runCatching {
-                    YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-                    sessionAutoUpdated = true
-                    true
-                }.getOrElse {
-                    runCatching {
-                        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.NIGHTLY)
-                        sessionAutoUpdated = true
-                        true
-                    }.getOrDefault(false)
-                }
-                if (updated) {
-                    runCatching {
-                        YoutubeDL.getInstance().execute(
-                            buildRequest(format.ytDlpFormatSelector, false, enableRemoteEjs = false, null),
-                            processId,
-                            onProgress
-                        )
-                        return
-                    }
-                }
-            }
 
             val fallbackSelector = if (format.category == MediaCategory.AUDIO) {
                 "bestaudio[ext=m4a]/bestaudio/best"
@@ -445,14 +426,14 @@ class YtDlpEngine(
                 if (resCap != null) {
                     "${format.ytDlpFormatSelector}/bestvideo[height<=$resCap]+bestaudio/best[height<=$resCap]/best"
                 } else {
-                    "bestvideo+bestaudio/best[ext=mp4]/best"
+                    "bestvideo+bestaudio/best"
                 }
             }
 
-            val clientArgs = if (PlatformType.detect(url) == PlatformType.YOUTUBE) FALLBACK_PLAYER_ARGS else null
+            val clientArgs = if (isYouTube) FALLBACK_PLAYER_ARGS else null
             try {
                 YoutubeDL.getInstance().execute(
-                    buildRequest(fallbackSelector, false, enableRemoteEjs = true, clientArgs),
+                    buildRequest(fallbackSelector, false, enableRemoteEjs = isYouTube, clientArgs),
                     processId,
                     onProgress
                 )
@@ -572,71 +553,12 @@ class YtDlpEngine(
         )
     }
 
-    private fun buildPlaylistBatchVideoFormats(): List<MediaFormatOption> {
-        return listOf(
-            MediaFormatOption(
-                id = "pl_360",
-                label = "360p Fast",
-                subtitle = "Up to 360p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360]+bestaudio/best[height<=360]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_480",
-                label = "480p",
-                subtitle = "Up to 480p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_720",
-                label = "720p HD",
-                subtitle = "Up to 720p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_1080",
-                label = "1080p Full HD",
-                subtitle = "Up to 1080p MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_1440",
-                label = "2K 1440p",
-                subtitle = "Up to 2K MP4",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=1440]+bestaudio[ext=m4a]/bestvideo[height<=1440]+bestaudio/best[height<=1440]/best",
-                isPrimary = true
-            ),
-            MediaFormatOption(
-                id = "pl_2160",
-                label = "4K / Best",
-                subtitle = "Top quality up to 4K",
-                category = MediaCategory.VIDEO,
-                extension = "mp4",
-                ytDlpFormatSelector = "bestvideo[height<=2160]+bestaudio[ext=m4a]/bestvideo[height<=2160]+bestaudio/best",
-                isPrimary = true
-            )
-        )
-    }
-
     private data class CandidateVideoStream(
         val formatId: String,
         val bucket: Int,
         val isPortrait: Boolean,
         val hasAudio: Boolean,
-        val codecPriority: Int,
+        val meta: YouTubeInnerTubeExtractor.VideoFormatMeta,
         val fps: Double,
         val tbr: Double,
         val estimatedBytes: Long
@@ -699,15 +621,7 @@ class YtDlpEngine(
                     else -> 0L
                 }
 
-                val vcodecLower = vcodec.lowercase()
-                val codecScore = when {
-                    "avc1" in vcodecLower || "h264" in vcodecLower -> 4
-                    "vp9" in vcodecLower || "vp09" in vcodecLower -> 3
-                    "hev1" in vcodecLower || "hvc1" in vcodecLower -> 2
-                    "av01" in vcodecLower -> 1
-                    ext == "mp4" -> 3
-                    else -> 2
-                }
+                val meta = YouTubeInnerTubeExtractor.parseVideoContainerAndCodec("$vcodec $ext", ext)
 
                 candidatesByBucket.getOrPut(bucket) { mutableListOf() }.add(
                     CandidateVideoStream(
@@ -715,7 +629,7 @@ class YtDlpEngine(
                         bucket = bucket,
                         isPortrait = height > width && width > 0,
                         hasAudio = hasAudio,
-                        codecPriority = codecScore,
+                        meta = meta,
                         fps = f.optDouble("fps", 30.0),
                         tbr = f.optDouble("tbr", 0.0),
                         estimatedBytes = combinedBytes
@@ -732,15 +646,24 @@ class YtDlpEngine(
                 height > 0 -> height
                 else -> 0
             }
-            val label = if (singleRes > 0) "${singleRes}p MP4" else "Original Quality"
+            val realExt = rootObj.optString("ext", "mp4").lowercase().ifBlank { "mp4" }
+            val realVcodec = rootObj.optString("vcodec", "")
+            val meta = YouTubeInnerTubeExtractor.parseVideoContainerAndCodec("$realVcodec $realExt", realExt)
+            val containerUpper = meta.containerExt.uppercase()
+            val label = if (singleRes > 0) "${singleRes}p" else "Original Quality"
+            val subtitle = if (meta.codecTag.isNotBlank()) {
+                "${meta.codecTag} • $containerUpper"
+            } else {
+                "Real Format • $containerUpper"
+            }
             return listOf(
                 MediaFormatOption(
                     id = "vid_original",
                     label = label,
-                    subtitle = "Real Source MP4",
+                    subtitle = subtitle,
                     category = MediaCategory.VIDEO,
-                    extension = "mp4",
-                    ytDlpFormatSelector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                    extension = meta.containerExt,
+                    ytDlpFormatSelector = "bestvideo[ext=${meta.containerExt}]+bestaudio/best[ext=${meta.containerExt}]/bestvideo+bestaudio/best",
                     estimatedSizeBytes = rootObj.optLong("filesize", 0L).takeIf { it > 0L },
                     isPrimary = true
                 )
@@ -752,7 +675,7 @@ class YtDlpEngine(
             val streams = candidatesByBucket.getValue(bucket)
             val best = streams.maxWithOrNull(
                 compareBy<CandidateVideoStream>(
-                    { it.codecPriority },
+                    { it.meta.codecPriority },
                     { it.hasAudio && bucket <= 480 },
                     { it.fps >= 50.0 },
                     { it.estimatedBytes > 0L },
@@ -770,13 +693,21 @@ class YtDlpEngine(
                 1440 -> "2K 1440p"
                 else -> "4K 2160p"
             }
-            val fpsTag = if (best.fps >= 50.0) "60fps MP4" else "Video MP4"
+            val realContainer = best.meta.containerExt
+            val containerUpper = realContainer.uppercase()
+            val baseTag = if (best.meta.codecTag.isNotBlank()) {
+                "${best.meta.codecTag} • $containerUpper"
+            } else {
+                containerUpper
+            }
+            val fpsTag = if (best.fps >= 50.0) "60fps • $baseTag" else baseTag
 
             val dimFilter = if (best.isPortrait) "width<=$bucket" else "height<=$bucket"
+            val audioSelExt = if (realContainer == "webm") "webm" else "m4a"
             val selector = if (best.hasAudio) {
-                "${best.formatId}/best[ext=mp4][$dimFilter]/best[$dimFilter]/best"
+                "${best.formatId}/best[ext=$realContainer][$dimFilter]/best[$dimFilter]/best"
             } else {
-                "${best.formatId}+bestaudio[ext=m4a]/${best.formatId}+bestaudio/bestvideo[$dimFilter]+bestaudio/best"
+                "${best.formatId}+bestaudio[ext=$audioSelExt]/${best.formatId}+bestaudio/bestvideo[$dimFilter]+bestaudio/best"
             }
 
             val estBytes = if (best.estimatedBytes > 0L) {
@@ -800,7 +731,7 @@ class YtDlpEngine(
                 label = label,
                 subtitle = fpsTag,
                 category = MediaCategory.VIDEO,
-                extension = "mp4",
+                extension = realContainer,
                 ytDlpFormatSelector = selector,
                 estimatedSizeBytes = estBytes,
                 isPrimary = true
