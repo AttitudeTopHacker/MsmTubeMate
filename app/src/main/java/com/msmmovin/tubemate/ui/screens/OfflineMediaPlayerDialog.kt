@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,10 +53,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.theme.GlassPalette
 import com.msmmovin.tubemate.util.UrlAndFileUtils
@@ -66,9 +70,12 @@ fun OfflineMediaPlayerDialog(
     title: String,
     mediaUri: Uri,
     isAudioOnly: Boolean,
+    onRemoveMissing: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { UrlAndFileUtils.findActivity(context) }
+    var isVideoFullscreen by remember { mutableStateOf(false) }
 
     val exoPlayer = remember(mediaUri) {
         ExoPlayer.Builder(context).build().apply {
@@ -79,18 +86,49 @@ fun OfflineMediaPlayerDialog(
         }
     }
 
+    val playerView = remember(context, exoPlayer) {
+        PlayerView(context).apply {
+            player = exoPlayer
+            useController = true
+            setFullscreenButtonClickListener { enterFs ->
+                isVideoFullscreen = enterFs
+                UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = enterFs)
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+    }
+
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var playbackError by remember(mediaUri) { mutableStateOf<String?>(null) }
+
+    val keepVideoAwake = !isAudioOnly && playbackError == null && (isPlaying || isVideoFullscreen)
+    LaunchedEffect(keepVideoAwake) {
+        playerView.keepScreenOn = keepVideoAwake
+        UrlAndFileUtils.setKeepScreenOn(activity, keepVideoAwake)
+    }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isVideoFullscreen = false
+                UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
+                playbackError = "This media file could not be loaded — it may have been moved or deleted from storage."
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
+            playerView.keepScreenOn = false
+            UrlAndFileUtils.setKeepScreenOn(activity, false)
+            UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -105,9 +143,33 @@ fun OfflineMediaPlayerDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            if (isVideoFullscreen) {
+                isVideoFullscreen = false
+                UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
+            } else {
+                UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
+                onDismiss()
+            }
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        if (!isAudioOnly && isVideoFullscreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = {
+                        (playerView.parent as? ViewGroup)?.removeView(playerView)
+                        playerView
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            return@Dialog
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -157,7 +219,58 @@ fun OfflineMediaPlayerDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    if (isAudioOnly) {
+                    if (playbackError != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = GlassPalette.CoralAccent,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = playbackError.orEmpty(),
+                                fontSize = 13.sp,
+                                color = GlassPalette.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (onRemoveMissing != null) {
+                                    GlassAccentButton(
+                                        onClick = {
+                                            onRemoveMissing()
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "Remove Record",
+                                            color = GlassPalette.DeepMidnight,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "Close",
+                                        color = GlassPalette.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    } else if (isAudioOnly) {
                         Box(
                             modifier = Modifier
                                 .size(150.dp)
@@ -237,15 +350,9 @@ fun OfflineMediaPlayerDialog(
                         }
                     } else {
                         AndroidView(
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    player = exoPlayer
-                                    useController = true
-                                    layoutParams = FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                }
+                            factory = {
+                                (playerView.parent as? ViewGroup)?.removeView(playerView)
+                                playerView
                             },
                             modifier = Modifier
                                 .fillMaxWidth()

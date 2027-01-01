@@ -57,10 +57,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +110,7 @@ fun ExploreScreen(
     searchError: String?,
     searchHistory: List<String>,
     onClearHistory: () -> Unit,
+    onClearResults: () -> Unit = {},
     savedSites: List<SavedSite>,
     downloadSettings: DownloadSettings,
     onOpenSiteBrowser: (SavedSite) -> Unit,
@@ -120,9 +124,12 @@ fun ExploreScreen(
     var showAddSiteDialog by remember { mutableStateOf(false) }
 
     val queryContainsUrl = remember(query) { UrlAndFileUtils.extractFirstUrl(query) }
-    val freeStorageText = remember(savedSites.size, downloadSettings.minFreeStorageMb) {
-        val freeMb = UrlAndFileUtils.getAvailableStorageMb(context)
-        if (freeMb == Long.MAX_VALUE) {
+    var freeStorageText by remember { mutableStateOf("Ready") }
+    LaunchedEffect(savedSites.size, downloadSettings.minFreeStorageMb) {
+        val freeMb = withContext(Dispatchers.IO) {
+            UrlAndFileUtils.getAvailableStorageMb(context)
+        }
+        freeStorageText = if (freeMb == Long.MAX_VALUE) {
             "Ready"
         } else if (freeMb >= 1024L) {
             String.format(Locale.US, "%.1f GB Free", freeMb / 1024.0)
@@ -181,6 +188,7 @@ fun ExploreScreen(
             searchError = searchError,
             searchHistory = searchHistory,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             savedSites = savedSites,
             youtubeSite = youtubeSite,
             downloadSettings = downloadSettings,
@@ -207,6 +215,7 @@ fun ExploreScreen(
             searchError = searchError,
             searchHistory = searchHistory,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             savedSites = savedSites,
             youtubeSite = youtubeSite,
             onOpenSiteBrowser = onOpenSiteBrowser,
@@ -232,6 +241,7 @@ fun ExploreScreen(
             searchError = searchError,
             searchHistory = searchHistory,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             savedSites = savedSites,
             youtubeSite = youtubeSite,
             onOpenSiteBrowser = onOpenSiteBrowser,
@@ -271,6 +281,7 @@ private fun AuroraHeroExploreLayout(
     searchError: String?,
     searchHistory: List<String>,
     onClearHistory: () -> Unit,
+    onClearResults: () -> Unit,
     savedSites: List<SavedSite>,
     youtubeSite: SavedSite,
     onOpenSiteBrowser: (SavedSite) -> Unit,
@@ -574,6 +585,7 @@ private fun AuroraHeroExploreLayout(
             onQueryChange = onQueryChange,
             onSubmitQueryOrUrl = onSubmitQueryOrUrl,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             onExtractUrl = onExtractUrl
         )
     }
@@ -693,6 +705,7 @@ private fun BentoGlassExploreLayout(
     searchError: String?,
     searchHistory: List<String>,
     onClearHistory: () -> Unit,
+    onClearResults: () -> Unit,
     savedSites: List<SavedSite>,
     youtubeSite: SavedSite,
     downloadSettings: DownloadSettings,
@@ -1142,6 +1155,7 @@ private fun BentoGlassExploreLayout(
             onQueryChange = onQueryChange,
             onSubmitQueryOrUrl = onSubmitQueryOrUrl,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             onExtractUrl = onExtractUrl
         )
     }
@@ -1164,6 +1178,7 @@ private fun StreamHubExploreLayout(
     searchError: String?,
     searchHistory: List<String>,
     onClearHistory: () -> Unit,
+    onClearResults: () -> Unit,
     savedSites: List<SavedSite>,
     youtubeSite: SavedSite,
     onOpenSiteBrowser: (SavedSite) -> Unit,
@@ -1380,6 +1395,7 @@ private fun StreamHubExploreLayout(
             onQueryChange = onQueryChange,
             onSubmitQueryOrUrl = onSubmitQueryOrUrl,
             onClearHistory = onClearHistory,
+            onClearResults = onClearResults,
             onExtractUrl = onExtractUrl
         )
     }
@@ -1394,6 +1410,7 @@ private fun LazyListScope.recentSearchesAndResultsSection(
     onQueryChange: (String) -> Unit,
     onSubmitQueryOrUrl: (String) -> Unit,
     onClearHistory: () -> Unit,
+    onClearResults: () -> Unit,
     onExtractUrl: (String, Boolean) -> Unit
 ) {
     if (searchHistory.isNotEmpty()) {
@@ -1488,20 +1505,42 @@ private fun LazyListScope.recentSearchesAndResultsSection(
 
     if (searchResults.isNotEmpty()) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Whatshot,
-                    contentDescription = null,
-                    tint = GlassPalette.ElectricCyan,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Results (${searchResults.size})",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = GlassPalette.TextPrimary
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Whatshot,
+                        contentDescription = null,
+                        tint = GlassPalette.ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Results (${searchResults.size})",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassPalette.TextPrimary
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClearResults)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Clear,
+                        contentDescription = "Clear Results",
+                        tint = GlassPalette.TextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Clear", fontSize = 11.sp, color = GlassPalette.TextMuted)
+                }
             }
         }
 

@@ -352,11 +352,13 @@ class DownloadCoordinator(
 
                 val settings = storageManager.getSettingsSnapshot()
                 cachedStorageLimitMb = settings.minFreeStorageMb
-                var running = _downloads.value.count {
+                // Only active network downloads count against concurrency slots so slow FFmpeg merges never block downloads!
+                var activeDownloading = _downloads.value.count {
                     it.status == DownloadStatus.EXTRACTING ||
-                        it.status == DownloadStatus.DOWNLOADING ||
-                        it.status == DownloadStatus.MERGING
+                        it.status == DownloadStatus.DOWNLOADING
                 }
+                val mergingCount = _downloads.value.count { it.status == DownloadStatus.MERGING }
+                val maxPendingMerges = maxOf(4, settings.maxConcurrentDownloads)
 
                 // Strict FIFO ascending sequenceOrder guarantees tracks ALWAYS start in exact playlist series!
                 val queuedInOrder = _downloads.value
@@ -372,22 +374,15 @@ class DownloadCoordinator(
                 }
 
                 if (queuedInOrder.isNotEmpty() && !UrlAndFileUtils.isNetworkConnected(context)) {
-                    pausedForOffline = true
-                    _isQueuePaused.value = true
-                    _downloads.update { list ->
-                        list.map { item ->
-                            if (item.status == DownloadStatus.QUEUED) {
-                                item.copy(statusDetail = "Waiting for internet...")
-                            } else {
-                                item
-                            }
-                        }
-                    }
+                    pauseAllForOffline(interruptedTaskId = null)
                     return@withLock
                 }
 
                 var index = 0
-                while (running < settings.maxConcurrentDownloads && index < queuedInOrder.size) {
+                while (activeDownloading < settings.maxConcurrentDownloads &&
+                    mergingCount < maxPendingMerges &&
+                    index < queuedInOrder.size
+                ) {
                     val nextTask = queuedInOrder[index++]
                     updateTask(nextTask.id) {
                         it.copy(
@@ -400,7 +395,7 @@ class DownloadCoordinator(
                             etaSeconds = -1L
                         )
                     }
-                    running++
+                    activeDownloading++
                     startForegroundServiceIfNeeded()
 
                     val format = sessionFormats[nextTask.id] ?: rebuildFormatFromItem(nextTask)
@@ -466,6 +461,7 @@ class DownloadCoordinator(
                 var directMaxProgress = 0f
                 var directMaxDownloaded = 0L
                 var directMaxTotal = 0L
+                var directDispatchedNextOnMerge = false
 
                 producedFile = runCatching {
                     DirectMediaDownloader.download(
@@ -505,6 +501,10 @@ class DownloadCoordinator(
                                     statusDetail = stage
                                 )
                             }
+                        }
+                        if (isMerging && !directDispatchedNextOnMerge) {
+                            directDispatchedNextOnMerge = true
+                            dispatchNextTasks()
                         }
                     }
                 }.onFailure { err ->
@@ -554,6 +554,8 @@ class DownloadCoordinator(
                 var monoDownloaded = 0L
                 var monoTotal = 0L
                 var lastYtDlpStorageCheckBytes = 0L
+                var lastYtDlpEmitMs = 0L
+                var ytDlpDispatchedNextOnMerge = false
                 var interruptedForLowStorageMb: Long? = null
                 val isSingleProgressive = current.isAudio ||
                     format.ytDlpFormatSelector.startsWith("best[") ||
@@ -588,6 +590,11 @@ class DownloadCoordinator(
                         }
 
                         val hasRealDownloadProgress = progress > 0f || eta > 0L || "[download]" in lowerLine
+                        val nowMs = System.currentTimeMillis()
+                        if (!isMerging && hasRealDownloadProgress && nowMs - lastYtDlpEmitMs < 240L && progress < 99.5f) {
+                            return@executeDownload
+                        }
+                        lastYtDlpEmitMs = nowMs
                         val metrics = if (hasRealDownloadProgress && !isMerging) {
                             parseYtDlpMetrics(line, progress, eta)
                         } else null
@@ -682,6 +689,10 @@ class DownloadCoordinator(
                                 )
                             }
                         }
+                        if (isMerging && !ytDlpDispatchedNextOnMerge) {
+                            ytDlpDispatchedNextOnMerge = true
+                            dispatchNextTasks()
+                        }
                     }
                 } catch (err: Throwable) {
                     interruptedForLowStorageMb?.let { throw DirectMediaDownloader.LowStoragePauseException(it) }
@@ -731,6 +742,10 @@ class DownloadCoordinator(
             }
             val wasCanceled = _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
             if (!wasCanceled) {
+                if (!UrlAndFileUtils.isNetworkConnected(context)) {
+                    pauseAllForOffline(interruptedTaskId = taskId)
+                    return
+                }
                 val friendlyErr = formatFriendlyDownloadError(t, context)
                 updateTask(taskId) {
                     it.copy(
@@ -742,6 +757,28 @@ class DownloadCoordinator(
             }
         } finally {
             storageManager.saveDownloadRecords(_downloads.value)
+        }
+    }
+
+    private fun pauseAllForOffline(interruptedTaskId: String?) {
+        pausedForOffline = true
+        _isQueuePaused.value = true
+        _downloads.update { list ->
+            list.map { item ->
+                when {
+                    item.id == interruptedTaskId -> item.copy(
+                        status = DownloadStatus.QUEUED,
+                        progress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = 0L,
+                        speedText = "",
+                        etaSeconds = -1L,
+                        statusDetail = "Waiting for internet..."
+                    )
+                    item.status == DownloadStatus.QUEUED -> item.copy(statusDetail = "Waiting for internet...")
+                    else -> item
+                }
+            }
         }
     }
 

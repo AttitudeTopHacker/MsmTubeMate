@@ -63,6 +63,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -93,12 +96,66 @@ import java.net.URLEncoder
 private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
 
 /**
- * Lightweight SPA URL tracker for YouTube / Shorts / Playlists without mutating YouTube's DOM or CSS.
- * Only notifies Kotlin when window.location.href actually changes, eliminating scroll/video stutter.
+ * Lightweight SPA URL tracker + one-shot /watch 16:9 layout lock for YouTube without CSS timer thrashing.
  */
 private const val YT_SPA_URL_HOOK_JS = """
     (function() {
+        var applyPlayerLayout = function() {
+            try {
+                var isWatch = !!(window.location.pathname && window.location.pathname.indexOf('/watch') === 0);
+                var wantState = (isWatch && !window.__msmIsFullscreen) ? 'watch' : 'none';
+                if (window.__msmLayoutState === wantState) return;
+                window.__msmLayoutState = wantState;
+
+                var styleId = 'msm-yt-player-fix';
+                var style = document.getElementById(styleId);
+                if (!style && document.head) {
+                    style = document.createElement('style');
+                    style.id = styleId;
+                    document.head.appendChild(style);
+                }
+                if (!style) return;
+
+                if (wantState === 'watch') {
+                    style.textContent = [
+                        'ytm-watch #player-container-id, #player-container-id, .player-container, ytm-player { width: 100vw !important; max-width: 100vw !important; height: 56.25vw !important; min-height: 56.25vw !important; max-height: none !important; background: #000 !important; }',
+                        '#player, #movie_player, .html5-video-player, .html5-video-container { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
+                        '#movie_player video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }'
+                    ].join('\n');
+                    setTimeout(function() {
+                        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                    }, 220);
+                } else {
+                    style.textContent = '';
+                    window.dispatchEvent(new Event('resize'));
+                }
+            } catch (e) {}
+        };
+        window.__msmApplyLayout = applyPlayerLayout;
+
+        var reportPlaying = function() {
+            try {
+                var vids = document.querySelectorAll('video');
+                var anyPlaying = false;
+                for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    if (!v.paused && !v.ended) {
+                        anyPlaying = true;
+                        break;
+                    }
+                }
+                if (window.__msmWasPlaying !== anyPlaying) {
+                    window.__msmWasPlaying = anyPlaying;
+                    if (window.MsmYtBridge && window.MsmYtBridge.onVideoPlayingChanged) {
+                        window.MsmYtBridge.onVideoPlayingChanged(anyPlaying);
+                    }
+                }
+            } catch (e) {}
+        };
+
         var emitIfChanged = function() {
+            applyPlayerLayout();
+            reportPlaying();
             try {
                 var href = window.location.href;
                 if (href && href !== window.__msmLastHref) {
@@ -114,6 +171,9 @@ private const val YT_SPA_URL_HOOK_JS = """
             return;
         }
         window.__msmHookInstalled = true;
+        ['play', 'playing', 'pause', 'ended', 'emptied', 'waiting'].forEach(function(evt) {
+            document.addEventListener(evt, reportPlaying, true);
+        });
         var origPush = history.pushState;
         history.pushState = function() {
             var res = origPush.apply(this, arguments);
@@ -200,13 +260,16 @@ fun InAppSiteBrowserWindow(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { UrlAndFileUtils.findActivity(context) }
     val keyboard = LocalSoftwareKeyboardController.current
     val homeUrl = remember(site.url) { normalizeBrowserStartUrl(site.url) }
     var currentUrl by remember(homeUrl) { mutableStateOf(homeUrl) }
     var isEditingUrl by remember { mutableStateOf(false) }
     var urlInput by remember(homeUrl) { mutableStateOf(homeUrl) }
+    val urlFocusRequester = remember { FocusRequester() }
     var canGoBack by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var isWebVideoPlaying by remember { mutableStateOf(false) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
@@ -253,6 +316,13 @@ fun InAppSiteBrowserWindow(
                             }
                         }
                     }
+
+                    @JavascriptInterface
+                    fun onVideoPlayingChanged(playing: Boolean) {
+                        post {
+                            isWebVideoPlaying = playing
+                        }
+                    }
                 },
                 "MsmYtBridge"
             )
@@ -268,12 +338,22 @@ fun InAppSiteBrowserWindow(
                     customViewCallback?.onCustomViewHidden()
                     customFullscreenView = view
                     customViewCallback = callback
+                    targetWebView.evaluateJavascript(
+                        "window.__msmIsFullscreen=true;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                        null
+                    )
+                    UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = true)
                 }
 
                 override fun onHideCustomView() {
                     customViewCallback?.onCustomViewHidden()
                     customViewCallback = null
                     customFullscreenView = null
+                    UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
+                    targetWebView.evaluateJavascript(
+                        "window.__msmIsFullscreen=false;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                        null
+                    )
                 }
             }
             webViewClient = object : WebViewClient() {
@@ -329,8 +409,19 @@ fun InAppSiteBrowserWindow(
         }
     }
 
+    val keepScreenAwake = isWebVideoPlaying || customFullscreenView != null
+    LaunchedEffect(keepScreenAwake) {
+        webView.keepScreenOn = keepScreenAwake
+        customFullscreenView?.keepScreenOn = keepScreenAwake
+        UrlAndFileUtils.setKeepScreenOn(activity, keepScreenAwake)
+    }
+
     DisposableEffect(webView) {
         onDispose {
+            webView.keepScreenOn = false
+            customFullscreenView?.keepScreenOn = false
+            UrlAndFileUtils.setKeepScreenOn(activity, false)
+            UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
             customViewCallback?.onCustomViewHidden()
             customViewCallback = null
             customFullscreenView = null
@@ -342,9 +433,14 @@ fun InAppSiteBrowserWindow(
     BackHandler {
         when {
             customFullscreenView != null -> {
+                UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 customFullscreenView = null
+                webView.evaluateJavascript(
+                    "window.__msmIsFullscreen=false;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                    null
+                )
             }
             isEditingUrl -> {
                 isEditingUrl = false
@@ -523,6 +619,9 @@ fun InAppSiteBrowserWindow(
 
                     Box(modifier = Modifier.weight(1f)) {
                         if (isEditingUrl) {
+                            LaunchedEffect(Unit) {
+                                runCatching { urlFocusRequester.requestFocus() }
+                            }
                             BasicTextField(
                                 value = urlInput,
                                 onValueChange = { urlInput = it },
@@ -534,7 +633,9 @@ fun InAppSiteBrowserWindow(
                                 cursorBrush = SolidColor(GlassPalette.ElectricCyan),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(onGo = { submitUrlBar() }),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(urlFocusRequester)
                             )
                         } else {
                             Text(

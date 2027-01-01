@@ -33,11 +33,13 @@
         android:theme="@style/Theme.MsmTubeMate"
         android:usesCleartextTraffic="true">
 
-        <!-- Main App Entry -->
+        <!-- Main App Entry (Portrait locked; landscape enabled programmatically only in video fullscreen) -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop"
+            android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

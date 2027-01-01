@@ -1,7 +1,9 @@
 package com.msmmovin.tubemate
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -32,7 +34,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.msmmovin.tubemate.config.AppConstants
+import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.screens.FormatPickerContent
@@ -64,11 +69,16 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private var sharedUrlState by mutableStateOf<String?>(null)
     private var isLoadingState by mutableStateOf(true)
+    private var loadingStatusState by mutableStateOf("Loading Video (MP4) & Audio (MP3) Formats...")
     private var errorState by mutableStateOf<String?>(null)
     private var extractionState by mutableStateOf<MediaExtractionResult?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 8.0 (API 26) throws if translucent activities request fixed orientation
+        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.O) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -78,11 +88,15 @@ class ShareReceiverActivity : ComponentActivity() {
 
         setContent {
             MsmTubeMateTheme {
+                val app = application as MsmTubeMateApp
+                val settings by app.storageManager.downloadSettingsFlow.collectAsState(initial = DownloadSettings())
                 SharePopupSheetHost(
                     sharedUrl = sharedUrlState,
                     isLoading = isLoadingState,
+                    loadingStatus = loadingStatusState,
                     error = errorState,
                     extraction = extractionState,
+                    downloadSettings = settings,
                     onRetry = {
                         sharedUrlState?.let { extractSharedUrl(it, forcePlaylist = false) }
                     },
@@ -129,11 +143,20 @@ class ShareReceiverActivity : ComponentActivity() {
     private fun extractSharedUrl(url: String, forcePlaylist: Boolean) {
         val app = application as MsmTubeMateApp
         isLoadingState = true
+        loadingStatusState = if (forcePlaylist) {
+            "Loading playlist tracks..."
+        } else {
+            "Loading Video (MP4) & Audio (MP3) Formats..."
+        }
         errorState = null
         extractionState = null
 
         lifecycleScope.launch {
-            val result = app.ytDlpEngine.extractMedia(url, forcePlaylist = forcePlaylist)
+            val result = app.ytDlpEngine.extractMedia(
+                rawInput = url,
+                forcePlaylist = forcePlaylist,
+                onStatus = { status -> loadingStatusState = status }
+            )
             isLoadingState = false
             result.fold(
                 onSuccess = { extractionState = it },
@@ -146,8 +169,10 @@ class ShareReceiverActivity : ComponentActivity() {
     private fun SharePopupSheetHost(
         sharedUrl: String?,
         isLoading: Boolean,
+        loadingStatus: String,
         error: String?,
         extraction: MediaExtractionResult?,
+        downloadSettings: DownloadSettings,
         onRetry: () -> Unit,
         onSwitchToPlaylist: (String) -> Unit,
         onDismiss: () -> Unit
@@ -228,7 +253,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Loading Video (MP4) & Audio (MP3) Formats...",
+                                text = loadingStatus,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = GlassPalette.TextPrimary
@@ -299,6 +324,24 @@ class ShareReceiverActivity : ComponentActivity() {
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    UrlAndFileUtils.openBugReportInGmail(
+                                        context = this@ShareReceiverActivity,
+                                        homeTheme = UrlAndFileUtils.resolveHomeThemeDisplayName(downloadSettings.homeLayoutStyle),
+                                        failedUrl = sharedUrl,
+                                        errorDetail = error
+                                    )
+                                }
+                            ) {
+                                Text(
+                                    text = "Report App Bug via Gmail",
+                                    color = GlassPalette.CoralAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
 
@@ -306,6 +349,7 @@ class ShareReceiverActivity : ComponentActivity() {
                         if (extraction.isPlaylist) {
                             PlaylistPickerContent(
                                 extraction = extraction,
+                                downloadSettings = downloadSettings,
                                 onDownloadSelected = { entries, format ->
                                     app.downloadCoordinator.enqueuePlaylistBatch(
                                         entries,
@@ -324,6 +368,7 @@ class ShareReceiverActivity : ComponentActivity() {
                         } else {
                             FormatPickerContent(
                                 extraction = extraction,
+                                downloadSettings = downloadSettings,
                                 onSelectFormat = { format ->
                                     app.downloadCoordinator.enqueueSingle(extraction, format)
                                     Toast.makeText(

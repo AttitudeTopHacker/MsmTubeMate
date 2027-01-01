@@ -17,6 +17,7 @@ import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -29,6 +30,7 @@ object DirectMediaDownloader {
     private const val STORAGE_CHECK_STEP_BYTES = 10L * 1024L * 1024L // Only 1 StatFs syscall per 10 MB
     private const val MULTI_CONN_MIN_BYTES = 4L * 1024L * 1024L
     private const val CONCURRENT_CHUNKS = 3
+    private val ffmpegMergeSemaphore = Semaphore(2, true)
     private const val DEFAULT_UA =
         "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
@@ -246,7 +248,7 @@ object DirectMediaDownloader {
         fun emitStats(totalBytes: Long, force: Boolean = false) {
             synchronized(emitLock) {
                 val now = System.currentTimeMillis()
-                if (!force && now - lastEmitMs < 180L) return
+                if (!force && now - lastEmitMs < 260L) return
                 val done = downloaded.get()
                 if (!force && done < lastEmittedBytes) return
                 lastEmitMs = now
@@ -593,15 +595,20 @@ object DirectMediaDownloader {
             System.getenv("LD_LIBRARY_PATH")?.takeIf { it.isNotBlank() }?.let { add(it) }
         }.distinct().joinToString(":")
 
-        val cmd = listOf(ffmpegBin.absolutePath) + args
-        val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-        pb.environment()["LD_LIBRARY_PATH"] = libPaths
-        val proc = pb.start()
-        val output = proc.inputStream.bufferedReader().readText()
-        val exitCode = proc.waitFor()
-        if (exitCode != 0) {
-            val tail = output.lineSequence().filter { it.isNotBlank() }.toList().takeLast(3).joinToString(" | ")
-            throw IllegalStateException("FFmpeg exit $exitCode: $tail")
+        ffmpegMergeSemaphore.acquire()
+        try {
+            val cmd = listOf(ffmpegBin.absolutePath) + args
+            val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+            pb.environment()["LD_LIBRARY_PATH"] = libPaths
+            val proc = pb.start()
+            val output = proc.inputStream.bufferedReader().readText()
+            val exitCode = proc.waitFor()
+            if (exitCode != 0) {
+                val tail = output.lineSequence().filter { it.isNotBlank() }.toList().takeLast(3).joinToString(" | ")
+                throw IllegalStateException("FFmpeg exit $exitCode: $tail")
+            }
+        } finally {
+            ffmpegMergeSemaphore.release()
         }
     }
 }

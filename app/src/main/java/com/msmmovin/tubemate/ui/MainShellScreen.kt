@@ -149,6 +149,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         searchError = searchError,
                         searchHistory = searchHistory,
                         onClearHistory = viewModel::clearSearchHistory,
+                        onClearResults = viewModel::clearSearchResults,
                         savedSites = savedSites,
                         downloadSettings = downloadSettings,
                         onOpenSiteBrowser = { site -> activeBrowserSite = site },
@@ -306,6 +307,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
         if (result.isPlaylist) {
             PlaylistBatchBottomSheet(
                 extraction = result,
+                downloadSettings = downloadSettings,
                 onDownloadSelected = { entries, format ->
                     viewModel.startPlaylistDownload(result, entries, format)
                     if (activeBrowserSite == null) {
@@ -317,6 +319,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
         } else {
             FormatSelectionBottomSheet(
                 extraction = result,
+                downloadSettings = downloadSettings,
                 onSelectFormat = { format ->
                     viewModel.startSingleDownload(result, format)
                     if (activeBrowserSite == null) {

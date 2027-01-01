@@ -112,11 +112,11 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's New in Msm TubeMate " + tag + "\n"
-              "- **Aurora Hero Default Main Page + 3 Clean Themes**: Aurora Hero (Default), Bento Glass, and StreamHub switchable seamlessly from Settings\n"
-              "- **Upgraded In-App YouTube Browser**: Restored platform/download icons & interactive URL bar with 1-tap Copy/Go, removed CSS stutter & video poster glitch, and moved Download CTA to a non-overlapping bottom dock (keeps Shorts `Subscribe` & Share controls clear)\n"
-              "- **GitHub Profile Avatar + Octocat Fallback & Gmail Bug Report**: Developer card loads `@AttitudeTopHacker` photo with offline Octocat fallback plus 1-tap **Report App Bug / Feedback** via original Gmail app with pre-filled diagnostic letter\n"
-              "- **Signature App Icon + SP3 Equalizer Splash + L5 Orbital Loader**: Prism Play-Drop Glass icon, shimmer `ORG: msm.movin 2022`, and persistent Release Signing Keystore for seamless updates\n"
-              "- **Storage Guard (`500 MB / 1 GB / 2 GB`), 1000+ Playlists & Startup Permissions**: Low-storage auto-pause/resume, custom `1–10` concurrency (default `2`), monotonic progress, and startup media/storage prompts"
+              "- **Non-Blocking 2-Stage Download & Merge Pipeline**: Next queued track starts downloading the instant a track begins merging (`MERGING` never blocks `EXTRACTING`/`DOWNLOADING` slots), plus `Semaphore(2)` FFmpeg cap prevents RAM/CPU lag at up to `10` concurrent downloads\n"
+              "- **Strict Portrait App Lock + Fullscreen-Only Landscape**: App stays Portrait everywhere and rotates to `SENSOR_LANDSCAPE` only when tapping Fullscreen (`⛶`) on YouTube or offline videos (with hidden system bars so `CC`/`Gear` never overlap status bar)\n"
+              "- **Keep-Screen-On During Video Playback**: Screen stays awake automatically while YouTube (`/watch` or `/shorts` or Fullscreen) or offline videos play, releasing cleanly on pause\n"
+              "- **Full-Width `16:9` Portrait `/watch` Player**: Fixed centered tiny video box in YouTube WebView + 1-tap URL FocusRequester\n"
+              "- **Mid-Download Offline Recovery, Default Quality Auto-Preset & Missing File Recovery**: Interrupted tracks auto-pause & auto-resume when network returns; Settings default Video/Audio preference pre-selects in sheets; Share sheet live status & Gmail Bug Report"
           )
 
           def api(url, method="GET", payload=None):

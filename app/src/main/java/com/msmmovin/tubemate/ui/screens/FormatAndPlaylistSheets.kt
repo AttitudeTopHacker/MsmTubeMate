@@ -62,10 +62,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.MediaCategory
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
+import com.msmmovin.tubemate.engine.YouTubeInnerTubeExtractor
 import com.msmmovin.tubemate.ui.components.GlassAccentButton
 import com.msmmovin.tubemate.ui.components.GlassCard
 import com.msmmovin.tubemate.ui.components.GlassChip
@@ -76,6 +78,7 @@ import com.msmmovin.tubemate.util.UrlAndFileUtils
 @Composable
 fun FormatSelectionBottomSheet(
     extraction: MediaExtractionResult,
+    downloadSettings: DownloadSettings = DownloadSettings(),
     onSelectFormat: (MediaFormatOption) -> Unit,
     onSwitchToPlaylist: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -89,6 +92,7 @@ fun FormatSelectionBottomSheet(
     ) {
         FormatPickerContent(
             extraction = extraction,
+            downloadSettings = downloadSettings,
             onSelectFormat = onSelectFormat,
             onSwitchToPlaylist = onSwitchToPlaylist,
             onDismiss = onDismiss
@@ -96,9 +100,74 @@ fun FormatSelectionBottomSheet(
     }
 }
 
+private fun resolvePreferredSingleFormat(
+    extraction: MediaExtractionResult,
+    settings: DownloadSettings
+): MediaFormatOption? {
+    val vPref = settings.defaultVideoQuality
+    if (vPref != "ASK" && extraction.videoFormats.isNotEmpty()) {
+        val targetBucket = YouTubeInnerTubeExtractor.parseResolutionBucket(vPref)
+        if (targetBucket != null) {
+            val sorted = extraction.videoFormats.sortedBy {
+                YouTubeInnerTubeExtractor.parseResolutionBucket(it.label) ?: 0
+            }
+            return sorted.firstOrNull { YouTubeInnerTubeExtractor.parseResolutionBucket(it.label) == targetBucket }
+                ?: sorted.lastOrNull { (YouTubeInnerTubeExtractor.parseResolutionBucket(it.label) ?: 0) < targetBucket }
+                ?: sorted.firstOrNull()
+        }
+    }
+    val aPref = settings.defaultAudioFormat
+    if (aPref != "ASK" && extraction.audioFormats.isNotEmpty()) {
+        return when (aPref) {
+            "m4a_128" -> extraction.audioFormats.firstOrNull { it.extension.equals("m4a", ignoreCase = true) }
+            "mp3_320" -> extraction.audioFormats.firstOrNull { "320" in it.label || it.audioQualityArg == "320K" }
+            "mp3_160" -> extraction.audioFormats.firstOrNull { "160" in it.label || it.audioQualityArg == "160K" }
+            "mp3_128" -> extraction.audioFormats.firstOrNull { "128" in it.label && it.extension.equals("mp3", ignoreCase = true) }
+            else -> null
+        } ?: extraction.audioFormats.firstOrNull()
+    }
+    return null
+}
+
+private fun resolvePreferredPlaylistPreset(
+    presets: List<MediaFormatOption>,
+    settings: DownloadSettings
+): MediaFormatOption? {
+    val vPref = settings.defaultVideoQuality
+    if (vPref != "ASK") {
+        val expectedId = when (vPref) {
+            "360p" -> "pl_360"
+            "480p" -> "pl_480"
+            "720p" -> "pl_720"
+            "1080p" -> "pl_1080"
+            "1440p" -> "pl_1440"
+            "2160p" -> "pl_2160"
+            else -> ""
+        }
+        if (expectedId.isNotBlank()) {
+            presets.firstOrNull { it.id == expectedId }?.let { return it }
+        }
+    }
+    val aPref = settings.defaultAudioFormat
+    if (aPref != "ASK") {
+        val matched = when (aPref) {
+            "m4a_128" -> presets.firstOrNull { it.category == MediaCategory.AUDIO && it.extension.equals("m4a", ignoreCase = true) }
+            "mp3_320" -> presets.firstOrNull { it.category == MediaCategory.AUDIO && ("320" in it.label || it.audioQualityArg == "320K") }
+            "mp3_160" -> presets.firstOrNull { it.category == MediaCategory.AUDIO && ("160" in it.label || it.audioQualityArg == "160K") }
+            "mp3_128" -> presets.firstOrNull { it.category == MediaCategory.AUDIO && "128" in it.label && it.extension.equals("mp3", ignoreCase = true) }
+            else -> null
+        }
+        if (matched != null) return matched
+    }
+    return presets.firstOrNull { it.id == "pl_1080" }
+        ?: presets.firstOrNull { it.id == "pl_720" }
+        ?: presets.firstOrNull()
+}
+
 @Composable
 fun FormatPickerContent(
     extraction: MediaExtractionResult,
+    downloadSettings: DownloadSettings = DownloadSettings(),
     onSelectFormat: (MediaFormatOption) -> Unit,
     onSwitchToPlaylist: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -110,6 +179,9 @@ fun FormatPickerContent(
     val moreAudio = extraction.audioFormats.filter { !it.isPrimary }
     val primaryVideo = extraction.videoFormats.filter { it.isPrimary }
     val moreVideo = extraction.videoFormats.filter { !it.isPrimary }
+    val preferredDefault = remember(extraction, downloadSettings) {
+        resolvePreferredSingleFormat(extraction, downloadSettings)
+    }
 
     Column(
         modifier = Modifier
@@ -190,6 +262,31 @@ fun FormatPickerContent(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close",
                     tint = GlassPalette.TextSecondary
+                )
+            }
+        }
+
+        // Optional 1-Tap Default Preference Quick Button
+        preferredDefault?.let { pref ->
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassAccentButton(
+                onClick = { onSelectFormat(pref) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = GlassPalette.DeepMidnight,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Quick Download Default: ${pref.label}",
+                    color = GlassPalette.DeepMidnight,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -280,11 +377,11 @@ fun FormatPickerContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        FormatGridRows(formats = primaryAudio, onSelectFormat = onSelectFormat)
+        FormatGridRows(formats = primaryAudio, preferredId = preferredDefault?.id, onSelectFormat = onSelectFormat)
         AnimatedVisibility(visible = showMoreAudio) {
             Column {
                 Spacer(modifier = Modifier.height(8.dp))
-                FormatGridRows(formats = moreAudio, onSelectFormat = onSelectFormat)
+                FormatGridRows(formats = moreAudio, preferredId = preferredDefault?.id, onSelectFormat = onSelectFormat)
             }
         }
 
@@ -337,11 +434,11 @@ fun FormatPickerContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        FormatGridRows(formats = primaryVideo, onSelectFormat = onSelectFormat)
+        FormatGridRows(formats = primaryVideo, preferredId = preferredDefault?.id, onSelectFormat = onSelectFormat)
         AnimatedVisibility(visible = showMoreVideo) {
             Column {
                 Spacer(modifier = Modifier.height(8.dp))
-                FormatGridRows(formats = moreVideo, onSelectFormat = onSelectFormat)
+                FormatGridRows(formats = moreVideo, preferredId = preferredDefault?.id, onSelectFormat = onSelectFormat)
             }
         }
 
@@ -352,6 +449,7 @@ fun FormatPickerContent(
 @Composable
 private fun FormatGridRows(
     formats: List<MediaFormatOption>,
+    preferredId: String? = null,
     onSelectFormat: (MediaFormatOption) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -361,10 +459,12 @@ private fun FormatGridRows(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 pair.forEach { option ->
+                    val isDefault = option.id == preferredId
                     GlassCard(
                         modifier = Modifier.weight(1f),
                         cornerRadius = 14.dp,
-                        fillAlpha = 0.09f,
+                        fillAlpha = if (isDefault) 0.16f else 0.09f,
+                        borderAccent = if (isDefault) GlassPalette.ElectricCyan else null,
                         onClick = { onSelectFormat(option) },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
@@ -412,6 +512,7 @@ private fun FormatGridRows(
 @Composable
 fun PlaylistBatchBottomSheet(
     extraction: MediaExtractionResult,
+    downloadSettings: DownloadSettings = DownloadSettings(),
     onDownloadSelected: (List<PlaylistEntryItem>, MediaFormatOption) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -424,6 +525,7 @@ fun PlaylistBatchBottomSheet(
     ) {
         PlaylistPickerContent(
             extraction = extraction,
+            downloadSettings = downloadSettings,
             onDownloadSelected = onDownloadSelected,
             onDismiss = onDismiss
         )
@@ -433,6 +535,7 @@ fun PlaylistBatchBottomSheet(
 @Composable
 fun PlaylistPickerContent(
     extraction: MediaExtractionResult,
+    downloadSettings: DownloadSettings = DownloadSettings(),
     onDownloadSelected: (List<PlaylistEntryItem>, MediaFormatOption) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -446,11 +549,9 @@ fun PlaylistPickerContent(
         (extraction.videoFormats.filter { it.isPrimary } + extraction.audioFormats.filter { it.isPrimary })
             .distinctBy { it.id }
     }
-    var selectedPreset by remember(presets) {
+    var selectedPreset by remember(presets, downloadSettings) {
         mutableStateOf(
-            presets.firstOrNull { it.id == "pl_1080" }
-                ?: presets.firstOrNull { it.id == "pl_720" }
-                ?: presets.firstOrNull()
+            resolvePreferredPlaylistPreset(presets, downloadSettings)
                 ?: extraction.videoFormats.first()
         )
     }

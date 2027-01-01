@@ -1,7 +1,10 @@
 package com.msmmovin.tubemate.util
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -9,7 +12,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.view.WindowManager
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.msmmovin.tubemate.config.AppConstants
 import java.io.File
 import java.util.Locale
@@ -305,6 +312,45 @@ object UrlAndFileUtils {
             hrs > 0L -> "${hrs}h ${remMins}m left"
             mins > 0L -> "${mins}m ${secs}s left"
             else -> "${secs}s left"
+        }
+    }
+
+    fun findActivity(context: Context): Activity? {
+        var ctx: Context? = context
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
+    }
+
+    fun setKeepScreenOn(activity: Activity?, keepOn: Boolean) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return
+        val window = activity.window ?: return
+        if (keepOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    /**
+     * App remains Portrait everywhere. Landscape orientation + hidden system bars activate ONLY
+     * when the user explicitly taps Fullscreen on a video player, then lock back to Portrait on exit.
+     */
+    fun setVideoFullscreenMode(activity: Activity?, fullscreen: Boolean) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) return
+        val window = activity.window ?: return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (fullscreen) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 }

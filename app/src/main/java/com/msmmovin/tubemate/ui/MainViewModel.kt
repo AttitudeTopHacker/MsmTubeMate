@@ -118,11 +118,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_clipboardUrl.value == prevUrl) {
                 _clipboardUrl.value = null
             }
+        } else {
+            _searchResults.value = emptyList()
         }
         _clipboardUrl.value?.let {
             lastIgnoredClipboardUrl = it
             _clipboardUrl.value = null
         }
+    }
+
+    fun clearSearchResults() {
+        _searchResults.value = emptyList()
+        _searchError.value = null
     }
 
     fun onClipboardDetected(rawText: String?) {

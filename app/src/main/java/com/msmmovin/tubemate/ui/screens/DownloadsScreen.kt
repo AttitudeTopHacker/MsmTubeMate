@@ -563,7 +563,13 @@ fun DownloadsScreen(
                                     playingItem = item
                                 }
                             },
-                            onShare = { shareDownloadedItem(context, item) },
+                            onShare = {
+                                if (!isDownloadFileAvailable(context, item)) {
+                                    Toast.makeText(context, "File was deleted or moved from storage", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    shareDownloadedItem(context, item)
+                                }
+                            },
                             onDelete = { onDelete(item) }
                         )
                     }
@@ -582,8 +588,20 @@ fun DownloadsScreen(
             title = item.title,
             mediaUri = mediaUri,
             isAudioOnly = item.isAudio,
+            onRemoveMissing = { onDelete(item) },
             onDismiss = { playingItem = null }
         )
+    }
+}
+
+private fun isDownloadFileAvailable(context: android.content.Context, item: DownloadItem): Boolean {
+    if (item.filePath.isBlank()) return false
+    return if (item.filePath.startsWith("content://")) {
+        runCatching {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(item.filePath), "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    } else {
+        File(item.filePath).exists()
     }
 }
 
