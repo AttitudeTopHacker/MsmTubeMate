@@ -95,6 +95,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     var activeBrowserSite by remember { mutableStateOf<SavedSite?>(null) }
     var showStatusSaver by remember { mutableStateOf(false) }
     var showDownloadSettings by remember { mutableStateOf(false) }
