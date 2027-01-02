@@ -6,7 +6,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -290,13 +290,15 @@ private fun AuroraHeroExploreLayout(
     onOpenStatusSaver: () -> Unit,
     onOpenDownloadSettings: () -> Unit
 ) {
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Aurora Header with Prism Badge + Shimmer ORG + WA Status & Storage Pill
-        item {
+        item(key = "aurora_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -359,7 +361,7 @@ private fun AuroraHeroExploreLayout(
         }
 
         // Aurora Hero Link & Playlist Grabber Card
-        item {
+        item(key = "aurora_hero", contentType = "hero") {
             val heroShape = RoundedCornerShape(22.dp)
             Column(
                 modifier = Modifier
@@ -425,22 +427,24 @@ private fun AuroraHeroExploreLayout(
             }
         }
 
-        item {
-            ClipboardDetectBanner(
-                clipboardUrl = clipboardUrl,
-                onExtractUrl = { onExtractUrl(it, false) },
-                onDismissClipboard = onDismissClipboard
-            )
+        clipboardUrl?.takeIf { it.isNotBlank() }?.let { detectedUrl ->
+            item(key = "clipboard_banner", contentType = "clipboard") {
+                ClipboardDetectBanner(
+                    clipboardUrl = detectedUrl,
+                    onExtractUrl = { onExtractUrl(it, false) },
+                    onDismissClipboard = onDismissClipboard
+                )
+            }
         }
 
         queryContainsUrl?.let { pastedLink ->
-            item {
+            item(key = "link_ready_pill", contentType = "link_pill") {
                 LinkReadyPill(onClick = { onExtractUrl(pastedLink, false) })
             }
         }
 
         // Single-Row Horizontal Quick Apps Rail
-        item {
+        item(key = "aurora_quick_apps", contentType = "quick_apps") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -530,7 +534,7 @@ private fun AuroraHeroExploreLayout(
 
         // Trending & Discovery Cards on Home when Idle
         if (searchResults.isEmpty() && !isSearching) {
-            item {
+            item(key = "aurora_trending_idle", contentType = "trending_idle") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -725,13 +729,15 @@ private fun BentoGlassExploreLayout(
         else -> "Storage Guard ${downloadSettings.minFreeStorageMb} MB"
     }
 
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Bento Top Slim Header (Icon + Msm TubeMate + Shimmer ORG + Free Storage Pill)
-        item {
+        item(key = "bento_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -771,7 +777,7 @@ private fun BentoGlassExploreLayout(
         }
 
         // Bento Search Capsule Pill
-        item {
+        item(key = "bento_search", contentType = "search") {
             SearchAndPasteCapsule(
                 query = query,
                 queryContainsUrl = queryContainsUrl,
@@ -783,22 +789,24 @@ private fun BentoGlassExploreLayout(
             )
         }
 
-        item {
-            ClipboardDetectBanner(
-                clipboardUrl = clipboardUrl,
-                onExtractUrl = { onExtractUrl(it, false) },
-                onDismissClipboard = onDismissClipboard
-            )
+        clipboardUrl?.takeIf { it.isNotBlank() }?.let { detectedUrl ->
+            item(key = "clipboard_banner", contentType = "clipboard") {
+                ClipboardDetectBanner(
+                    clipboardUrl = detectedUrl,
+                    onExtractUrl = { onExtractUrl(it, false) },
+                    onDismissClipboard = onDismissClipboard
+                )
+            }
         }
 
         queryContainsUrl?.let { pastedLink ->
-            item {
+            item(key = "link_ready_pill", contentType = "link_pill") {
                 LinkReadyPill(onClick = { onExtractUrl(pastedLink, false) })
             }
         }
 
         // Asymmetric Bento Row: YouTube App Hero + Stacked (WA Status & 1-Tap Paste)
-        item {
+        item(key = "bento_hero_row", contentType = "bento_hero") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -981,7 +989,7 @@ private fun BentoGlassExploreLayout(
         }
 
         // Bento Social Strip: More Platforms + Add Custom Site
-        item {
+        item(key = "bento_more_platforms", contentType = "quick_apps") {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 20.dp,
@@ -1080,7 +1088,7 @@ private fun BentoGlassExploreLayout(
         }
 
         // Bottom Bento Card: Default Engine Mode (No GitHub card on Main Page)
-        item {
+        item(key = "bento_engine_mode", contentType = "engine_mode") {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 18.dp,
@@ -1188,14 +1196,16 @@ private fun StreamHubExploreLayout(
 ) {
     var activeTab by remember { mutableStateOf("For You") }
     val tabs = listOf("For You", "Trending", "Music Mix", "Playlists")
+    val listState = rememberLazyListState()
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // StreamHub Unified Top Header + Search Bar + WA Pill
-        item {
+        item(key = "streamhub_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1232,22 +1242,24 @@ private fun StreamHubExploreLayout(
             }
         }
 
-        item {
-            ClipboardDetectBanner(
-                clipboardUrl = clipboardUrl,
-                onExtractUrl = { onExtractUrl(it, false) },
-                onDismissClipboard = onDismissClipboard
-            )
+        clipboardUrl?.takeIf { it.isNotBlank() }?.let { detectedUrl ->
+            item(key = "clipboard_banner", contentType = "clipboard") {
+                ClipboardDetectBanner(
+                    clipboardUrl = detectedUrl,
+                    onExtractUrl = { onExtractUrl(it, false) },
+                    onDismissClipboard = onDismissClipboard
+                )
+            }
         }
 
         queryContainsUrl?.let { pastedLink ->
-            item {
+            item(key = "link_ready_pill", contentType = "link_pill") {
                 LinkReadyPill(onClick = { onExtractUrl(pastedLink, false) })
             }
         }
 
         // StreamHub Horizontal Platform Icon Pill Bar
-        item {
+        item(key = "streamhub_platforms", contentType = "quick_apps") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1314,7 +1326,7 @@ private fun StreamHubExploreLayout(
         }
 
         // StreamHub Category Tabs with Cyan Bottom Indicator
-        item {
+        item(key = "streamhub_tabs", contentType = "tabs") {
             Column {
                 Row(
                     modifier = Modifier
@@ -1359,7 +1371,7 @@ private fun StreamHubExploreLayout(
 
         // Quick 16:9 Featured Launch Cards when no active search results yet
         if (searchResults.isEmpty() && !isSearching) {
-            item {
+            item(key = "streamhub_banner_yt", contentType = "banner") {
                 StreamHubFeaturedBanner(
                     title = "YouTube Browser • 4K UHD & 1000+ Playlists",
                     subtitle = "Tap to open full-width player and grab single videos or full mixes",
@@ -1370,7 +1382,7 @@ private fun StreamHubExploreLayout(
                     onClick = { onOpenSiteBrowser(youtubeSite) }
                 )
             }
-            item {
+            item(key = "streamhub_banner_feed", contentType = "banner") {
                 StreamHubFeaturedBanner(
                     title = "Load Trending Music & Playlists Feed",
                     subtitle = "Fetch live MP4 / MP3 streamable video cards right here",
@@ -1414,7 +1426,7 @@ private fun LazyListScope.recentSearchesAndResultsSection(
     onExtractUrl: (String, Boolean) -> Unit
 ) {
     if (searchHistory.isNotEmpty()) {
-        item {
+        item(key = "recent_searches", contentType = "recent_searches") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1466,7 +1478,7 @@ private fun LazyListScope.recentSearchesAndResultsSection(
     }
 
     if (isSearching) {
-        item {
+        item(key = "search_loading", contentType = "search_loading") {
             GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1488,7 +1500,7 @@ private fun LazyListScope.recentSearchesAndResultsSection(
             }
         }
     } else if (!searchError.isNullOrBlank()) {
-        item {
+        item(key = "search_error", contentType = "search_error") {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 16.dp,
@@ -1504,7 +1516,7 @@ private fun LazyListScope.recentSearchesAndResultsSection(
     }
 
     if (searchResults.isNotEmpty()) {
-        item {
+        item(key = "results_header", contentType = "results_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1544,7 +1556,11 @@ private fun LazyListScope.recentSearchesAndResultsSection(
             }
         }
 
-        items(searchResults, key = { it.id }) { video ->
+        items(
+            items = searchResults,
+            key = { it.id },
+            contentType = { "search_result" }
+        ) { video ->
             if (useLargeStreamCards) {
                 StreamHubVideoCard(
                     item = video,
@@ -1572,6 +1588,7 @@ private fun SearchAndPasteCapsule(
     compact: Boolean = false
 ) {
     GlassCard(
+        modifier = Modifier.fillMaxWidth(),
         cornerRadius = cornerRadius.dp,
         fillAlpha = 0.11f,
         borderAccent = GlassPalette.ElectricCyan.copy(alpha = 0.50f),
@@ -1662,57 +1679,56 @@ private fun ClipboardDetectBanner(
     onExtractUrl: (String) -> Unit,
     onDismissClipboard: () -> Unit
 ) {
-    AnimatedVisibility(visible = !clipboardUrl.isNullOrBlank()) {
-        clipboardUrl?.let { link ->
-            GlassCard(
-                cornerRadius = 16.dp,
-                fillAlpha = 0.14f,
-                borderAccent = GlassPalette.ElectricCyan,
-                onClick = { onExtractUrl(link) },
-                contentPadding = PaddingValues(12.dp)
+    clipboardUrl?.takeIf { it.isNotBlank() }?.let { link ->
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            fillAlpha = 0.14f,
+            borderAccent = GlassPalette.ElectricCyan,
+            onClick = { onExtractUrl(link) },
+            contentPadding = PaddingValues(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(GlassPalette.ElectricCyan.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
-                            contentDescription = null,
-                            tint = GlassPalette.ElectricCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Link detected! Tap to Download",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassPalette.ElectricCyan
-                        )
-                        Text(
-                            text = link,
-                            fontSize = 11.sp,
-                            color = GlassPalette.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismissClipboard) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = "Dismiss",
-                            tint = GlassPalette.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = GlassPalette.ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Link detected! Tap to Download",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlassPalette.ElectricCyan
+                    )
+                    Text(
+                        text = link,
+                        fontSize = 11.sp,
+                        color = GlassPalette.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismissClipboard) {
+                    Icon(
+                        imageVector = Icons.Rounded.Clear,
+                        contentDescription = "Dismiss",
+                        tint = GlassPalette.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

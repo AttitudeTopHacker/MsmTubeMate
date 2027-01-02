@@ -44,16 +44,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -272,29 +276,19 @@ fun OrgShimmerText(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "orgShimmerShared")
-    val shimmerOffset by transition.animateFloat(
-        initialValue = -180f,
-        targetValue = 520f,
+    val shimmerProgress = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1750, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "shimmerX"
-    )
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            GlassPalette.ElectricCyan.copy(alpha = 0.68f),
-            Color(0xFFFFFFFF),
-            Color(0xFF38BDF8),
-            GlassPalette.ElectricCyan.copy(alpha = 0.68f)
-        ),
-        start = Offset(shimmerOffset, 0f),
-        end = Offset(shimmerOffset + 190f, 32f)
+        label = "shimmerProgress"
     )
     Text(
         text = AppConstants.ORG_COPYRIGHT,
         style = TextStyle(
-            brush = shimmerBrush,
+            color = GlassPalette.ElectricCyan,
             fontSize = fontSize,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = letterSpacing
@@ -302,6 +296,27 @@ fun OrgShimmerText(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (size.width > 0f && size.height > 0f) {
+                    val band = size.width * 0.55f
+                    val startX = -band + shimmerProgress.value * (size.width + band * 2f)
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                GlassPalette.ElectricCyan.copy(alpha = 0.72f),
+                                Color.White,
+                                Color(0xFF38BDF8),
+                                GlassPalette.ElectricCyan.copy(alpha = 0.72f)
+                            ),
+                            start = Offset(startX, 0f),
+                            end = Offset(startX + band, size.height)
+                        ),
+                        blendMode = BlendMode.SrcIn
+                    )
+                }
+            }
     )
 }
 
