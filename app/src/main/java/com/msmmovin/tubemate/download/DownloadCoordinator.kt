@@ -438,7 +438,15 @@ class DownloadCoordinator(
 
         try {
             val isYouTube = PlatformType.detect(current.sourceUrl) == PlatformType.YOUTUBE
+            val directStreamUrl = format.directVideoUrl ?: format.directAudioUrl
+            val isHlsOrDash = directStreamUrl?.let { u ->
+                val lu = u.lowercase()
+                val lm = (format.directVideoMimeType ?: format.directAudioMimeType).orEmpty().lowercase()
+                ".m3u8" in lu || ".mpd" in lu || "mpegurl" in lm || "dash+xml" in lm
+            } == true
+
             val directFormat = when {
+                isHlsOrDash -> null
                 !format.directVideoUrl.isNullOrBlank() || !format.directAudioUrl.isNullOrBlank() -> format
                 isYouTube -> YouTubeInnerTubeExtractor.resolveMatchingFormatForDownload(current.sourceUrl, format)
                 else -> null
@@ -918,6 +926,8 @@ class DownloadCoordinator(
         }
         val audioQuality = item.audioQualityArg.takeIf { it.isNotBlank() }
             ?: if (item.isAudio && !item.extension.equals("m4a", ignoreCase = true)) "128K" else null
+        val isDirectWebMedia = item.platform == PlatformType.WEB.displayName &&
+            item.sourceUrl.startsWith("http")
         return MediaFormatOption(
             id = "fmt_${item.id}",
             label = item.formatLabel,
@@ -926,7 +936,9 @@ class DownloadCoordinator(
             extension = item.extension,
             ytDlpFormatSelector = selector,
             audioExtractFormat = if (item.isAudio) item.extension else null,
-            audioQualityArg = audioQuality
+            audioQualityArg = audioQuality,
+            directVideoUrl = if (isDirectWebMedia && !item.isAudio) item.sourceUrl else null,
+            directAudioUrl = if (isDirectWebMedia && item.isAudio) item.sourceUrl else null
         )
     }
 
@@ -937,12 +949,32 @@ class DownloadCoordinator(
         playlistIndex: Int,
         playlistTotal: Int
     ): String {
-        val ext = sourceFile.extension.ifBlank { if (isAudio) "mp3" else "mp4" }
-        val mime = when (ext.lowercase()) {
+        val ext = sourceFile.extension.ifBlank { if (isAudio) "mp3" else "mp4" }.lowercase()
+        val videoExts = setOf("mp4", "webm", "mkv", "mov", "avi", "m4v", "3gp", "ts", "flv")
+        val audioExts = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
+        val isActualAudio = isAudio || ext in audioExts
+        val isActualVideo = !isActualAudio && ext in videoExts
+        val mime = when (ext) {
             "mp3" -> "audio/mpeg"
             "m4a" -> "audio/mp4"
-            "webm" -> if (isAudio) "audio/webm" else "video/webm"
-            else -> if (isAudio) "audio/*" else "video/mp4"
+            "aac" -> "audio/aac"
+            "ogg" -> "audio/ogg"
+            "opus" -> "audio/opus"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "webm" -> if (isActualAudio) "audio/webm" else "video/webm"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "3gp" -> "video/3gpp"
+            "ts" -> "video/mp2t"
+            "mp4", "m4v" -> "video/mp4"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            else -> if (isActualAudio) "audio/*" else if (isActualVideo) "video/*" else "application/octet-stream"
         }
 
         // Preserve deterministic alphabetical series ordering in phone Gallery/File Manager for playlists!
@@ -955,15 +987,15 @@ class DownloadCoordinator(
         }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val collection = if (isAudio) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val collection = when {
+                isActualAudio -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                isActualVideo -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                else -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             }
-            val relativePath = if (isAudio) {
-                "${Environment.DIRECTORY_MUSIC}/${AppConstants.DOWNLOAD_FOLDER_NAME}"
-            } else {
-                "${Environment.DIRECTORY_MOVIES}/${AppConstants.DOWNLOAD_FOLDER_NAME}"
+            val relativePath = when {
+                isActualAudio -> "${Environment.DIRECTORY_MUSIC}/${AppConstants.DOWNLOAD_FOLDER_NAME}"
+                isActualVideo -> "${Environment.DIRECTORY_MOVIES}/${AppConstants.DOWNLOAD_FOLDER_NAME}"
+                else -> "${Environment.DIRECTORY_DOWNLOADS}/${AppConstants.DOWNLOAD_FOLDER_NAME}"
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)

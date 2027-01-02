@@ -206,12 +206,15 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 activeBrowserSite?.let { site ->
                     InAppSiteBrowserWindow(
                         site = site,
+                        savedSites = savedSites,
                         activeDownloadCount = activeDownloadCount,
+                        onSwitchSite = { targetSite -> activeBrowserSite = targetSite },
                         onOpenDownloadsTab = {
                             activeBrowserSite = null
                             selectedTab = 1
                         },
                         onExtractVideoOrPlaylist = viewModel::extractUrl,
+                        onStartDirectDownload = viewModel::startDirectBrowserDownload,
                         onClose = { activeBrowserSite = null }
                     )
                 }

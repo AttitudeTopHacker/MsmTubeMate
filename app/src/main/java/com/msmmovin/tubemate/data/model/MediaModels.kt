@@ -47,7 +47,9 @@ data class MediaFormatOption(
     val directAudioUrl: String? = null,
     val directUserAgent: String? = null,
     val directVideoMimeType: String? = null,
-    val directAudioMimeType: String? = null
+    val directAudioMimeType: String? = null,
+    val directReferer: String? = null,
+    val directCookie: String? = null
 )
 
 data class PlaylistEntryItem(

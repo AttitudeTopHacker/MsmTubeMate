@@ -559,8 +559,10 @@ fun DownloadsScreen(
                             onPlay = {
                                 if (item.filePath.isBlank()) {
                                     Toast.makeText(context, "File not found on storage", Toast.LENGTH_SHORT).show()
-                                } else {
+                                } else if (isPlayableMediaItem(item)) {
                                     playingItem = item
+                                } else {
+                                    openDownloadedItemExternally(context, item)
                                 }
                             },
                             onShare = {
@@ -1111,12 +1113,53 @@ private fun CompletedDownloadCard(
     }
 }
 
+private fun isPlayableMediaItem(item: DownloadItem): Boolean {
+    if (item.isAudio) return true
+    val ext = item.extension.lowercase().trim().removePrefix(".")
+    return ext.isBlank() || ext in setOf("mp4", "webm", "mkv", "mov", "avi", "m4v", "3gp", "ts", "flv", "auto")
+}
+
+private fun resolveItemMimeType(item: DownloadItem): String {
+    val ext = item.extension.lowercase().trim().removePrefix(".")
+    return when (ext) {
+        "mp3", "m4a", "aac", "ogg", "opus", "flac", "wav" -> "audio/*"
+        "mp4", "webm", "mkv", "mov", "avi", "m4v", "3gp", "ts", "flv" -> "video/*"
+        "pdf" -> "application/pdf"
+        "zip" -> "application/zip"
+        "apk" -> "application/vnd.android.package-archive"
+        "jpg", "jpeg", "png", "webp" -> "image/*"
+        else -> if (item.isAudio) "audio/*" else "*/*"
+    }
+}
+
+private fun openDownloadedItemExternally(context: android.content.Context, item: DownloadItem) {
+    val mime = resolveItemMimeType(item)
+    val uri = if (item.filePath.startsWith("content://")) {
+        Uri.parse(item.filePath)
+    } else {
+        androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            File(item.filePath)
+        )
+    }
+    runCatching {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(viewIntent)
+    }.onFailure {
+        Toast.makeText(context, "No app found to open .${item.extension} file — use Share", Toast.LENGTH_SHORT).show()
+    }
+}
+
 private fun shareDownloadedItem(context: android.content.Context, item: DownloadItem) {
     if (item.filePath.isBlank()) {
         Toast.makeText(context, "File unavailable", Toast.LENGTH_SHORT).show()
         return
     }
-    val mime = if (item.isAudio) "audio/*" else "video/*"
+    val mime = resolveItemMimeType(item)
     if (item.filePath.startsWith("content://")) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime

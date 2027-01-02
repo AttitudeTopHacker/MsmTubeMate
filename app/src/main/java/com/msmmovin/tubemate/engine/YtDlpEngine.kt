@@ -386,6 +386,16 @@ class YtDlpEngine(
             addOption("--newline")
             applyCommonOptions(this, enableRemoteEjs = enableRemoteEjs, playerClientArgs = playerClientArgs)
 
+            format.directUserAgent?.takeIf { it.isNotBlank() }?.let {
+                addOption("--user-agent", it)
+            }
+            format.directReferer?.takeIf { it.isNotBlank() }?.let {
+                addOption("--referer", it)
+            }
+            format.directCookie?.takeIf { it.isNotBlank() }?.let {
+                addOption("--add-header", "Cookie:$it")
+            }
+
             if (useFragments) {
                 addOption("-N", "4")
             }

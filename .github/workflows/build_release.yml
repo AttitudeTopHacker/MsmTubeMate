@@ -112,10 +112,10 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's New in Msm TubeMate " + tag + "\n"
-              "- **Fixed Aurora Hero Click Lock After Loading Feed**: Eliminated continuous frame-by-frame header recompositions in `OrgShimmerText` (moved shimmer strictly to GPU draw phase), added stable item keys & `rememberLazyListState` across Home layouts, removed zero-height collapsed banner item inside `LazyColumn`, and updated Compose BOM to `2026.03.01` (`foundation 1.10.6` prefetch/pointer stability)\n"
-              "- **Fixed YouTube `/watch` Player Top Black Gap & Hidden Title/Subscribe Bar**: Reset ancestor padding/margin/box-sizing inside `#player-container-id` (`56.25vw`) and dynamically synced `.watch-below-the-player` spacer so Title, Channel, Subscribe, Likes, and Comments sit flush below the `16:9` player\n"
-              "- **Non-Blocking 2-Stage Download & Merge Pipeline**: Next queued track starts downloading the instant a track begins merging (`MERGING` never blocks `EXTRACTING`/`DOWNLOADING` slots), plus `Semaphore(2)` FFmpeg cap prevents RAM/CPU lag\n"
-              "- **Strict Portrait App Lock + Fullscreen-Only Landscape & Keep-Screen-On**: App stays Portrait everywhere and rotates to `SENSOR_LANDSCAPE` only on video Fullscreen (`⛶`)"
+              "- **Snaptube-Style Dark Glass Browser Header**: Clean 1-row top chrome with Quick Sites/Home switcher `[N]`, spacious readable URL/Search pill (`🔒 https://...  ↻` with emerald HTTPS padlock & inline Reload, plus 1-tap Google/YouTube search chips while typing), Downloads queue badge, and `⋮` More Menu (Back/Forward/Google/Desktop Mode/Scan Videos/Copy/Exit)\n"
+              "- **Universal Website Video, Movie & File Downloading**: Added `WebView.setDownloadListener` confirmation dialog + live WebView media sniffer (`MP4`, `MKV`, `WebM`, `HLS .m3u8`, `MP3`) supporting Google-found movie/video sites with `Referer` + `Cookie` + `User-Agent` pass-through & non-ranged HTTP fallback\n"
+              "- **Aurora Hero Click & Scroll Stability**: Draw-phase GPU `OrgShimmerText`, explicit `LazyColumn` item keys, and Compose BOM `2026.03.01` (`foundation 1.10.6`)\n"
+              "- **Clean YouTube `/watch` `16:9` Portrait Player & Fullscreen-Only Landscape**"
           )
 
           def api(url, method="GET", payload=None):

@@ -255,6 +255,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Toast.makeText(app, "Queued ${entries.size} tracks in series", Toast.LENGTH_SHORT).show()
     }
 
+    fun startDirectBrowserDownload(
+        title: String,
+        streamUrl: String,
+        extension: String,
+        mimeType: String,
+        sizeBytes: Long,
+        userAgent: String,
+        referer: String,
+        cookie: String
+    ) {
+        val rawCleanExt = extension.lowercase().trim().removePrefix(".")
+            .ifBlank {
+                when {
+                    "m3u8" in mimeType.lowercase() || ".m3u8" in streamUrl.lowercase() -> "mp4"
+                    "mp3" in mimeType.lowercase() || "audio/mpeg" in mimeType.lowercase() -> "mp3"
+                    "audio/mp4" in mimeType.lowercase() -> "m4a"
+                    "webm" in mimeType.lowercase() -> "webm"
+                    "matroska" in mimeType.lowercase() -> "mkv"
+                    "pdf" in mimeType.lowercase() -> "pdf"
+                    "zip" in mimeType.lowercase() -> "zip"
+                    "android.package-archive" in mimeType.lowercase() -> "apk"
+                    else -> "mp4"
+                }
+            }
+        val finalExt = if (rawCleanExt in setOf("m3u8", "mpd", "mpegurl")) "mp4" else rawCleanExt
+        val isHls = rawCleanExt in setOf("m3u8", "mpd", "mpegurl") ||
+            ".m3u8" in streamUrl.lowercase() || ".mpd" in streamUrl.lowercase()
+        val isAudio = finalExt in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav") ||
+            mimeType.startsWith("audio/", ignoreCase = true)
+        val cleanTitle = title.trim().ifBlank { "Web_${System.currentTimeMillis() % 100000}" }
+        val hostLabel = runCatching { java.net.URI(streamUrl).host?.removePrefix("www.") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: "Web Download"
+
+        val format = MediaFormatOption(
+            id = "web_direct_${System.currentTimeMillis()}",
+            label = if (isHls) "HLS MP4" else finalExt.uppercase(),
+            subtitle = hostLabel,
+            category = if (isAudio) MediaCategory.AUDIO else MediaCategory.VIDEO,
+            extension = finalExt,
+            ytDlpFormatSelector = if (isAudio) "bestaudio/best" else "bestvideo+bestaudio/best",
+            audioExtractFormat = if (isAudio) finalExt else null,
+            estimatedSizeBytes = sizeBytes.takeIf { it > 0L },
+            isPrimary = true,
+            directVideoUrl = if (!isAudio) streamUrl else null,
+            directAudioUrl = if (isAudio) streamUrl else null,
+            directUserAgent = userAgent.takeIf { it.isNotBlank() },
+            directVideoMimeType = if (!isAudio) mimeType.takeIf { it.isNotBlank() } else null,
+            directAudioMimeType = if (isAudio) mimeType.takeIf { it.isNotBlank() } else null,
+            directReferer = referer.takeIf { it.isNotBlank() },
+            directCookie = cookie.takeIf { it.isNotBlank() }
+        )
+
+        val extraction = MediaExtractionResult(
+            title = cleanTitle,
+            uploader = hostLabel,
+            durationSeconds = 0L,
+            thumbnailUrl = "",
+            webpageUrl = streamUrl,
+            platform = PlatformType.WEB,
+            isPlaylist = false
+        )
+        downloadCoordinator.enqueueSingle(extraction, format)
+        Toast.makeText(app, "Downloading: $cleanTitle (${format.label})", Toast.LENGTH_SHORT).show()
+    }
+
     fun clearSearchHistory() {
         viewModelScope.launch {
             storageManager.clearSearchHistory()

@@ -51,15 +51,30 @@ object DirectMediaDownloader {
         ) -> Unit
     ): File {
         val ua = format.directUserAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_UA
+        val referer = format.directReferer?.takeIf { it.isNotBlank() }
+        val cookie = format.directCookie?.takeIf { it.isNotBlank() }
 
         if (format.category == MediaCategory.AUDIO) {
             val audioUrl = format.directAudioUrl
                 ?: throw IllegalStateException("No direct audio stream available")
-            val audioInExt = if ("webm" in format.directAudioMimeType.orEmpty().lowercase()) "webm" else "m4a"
+            val mimeLower = format.directAudioMimeType.orEmpty().lowercase()
+            val extLower = format.extension.lowercase()
+            val audioInExt = when {
+                "webm" in mimeLower || extLower == "webm" -> "webm"
+                "mp3" in mimeLower || "mpeg" in mimeLower || extLower == "mp3" -> "mp3"
+                "aac" in mimeLower || extLower == "aac" -> "aac"
+                "ogg" in mimeLower || extLower == "ogg" -> "ogg"
+                "opus" in mimeLower || extLower == "opus" -> "opus"
+                "flac" in mimeLower || extLower == "flac" -> "flac"
+                "wav" in mimeLower || extLower == "wav" -> "wav"
+                else -> "m4a"
+            }
             val rawAudio = File(stagingDir, "${safeTitle}_raw.$audioInExt")
             downloadChunkedWithResume(
                 url = audioUrl,
                 userAgent = ua,
+                referer = referer,
+                cookie = cookie,
                 destFile = rawAudio,
                 isCanceled = isCanceled,
                 checkLowStorageMb = checkLowStorageMb
@@ -67,13 +82,13 @@ object DirectMediaDownloader {
                 onProgress((pct * 0.88f).coerceIn(0.03f, 0.88f), done, total, speed, eta, "Downloading audio")
             }
 
-            if (format.extension.equals("m4a", ignoreCase = true) && audioInExt == "m4a") {
-                val outM4a = File(stagingDir, "$safeTitle.m4a")
-                rawAudio.renameTo(outM4a)
-                if (!outM4a.exists() || outM4a.length() == 0L) {
+            if (extLower.isNotBlank() && audioInExt == extLower) {
+                val outDirect = File(stagingDir, "$safeTitle.$extLower")
+                rawAudio.renameTo(outDirect)
+                if (!outDirect.exists() || outDirect.length() == 0L) {
                     throw IllegalStateException("Audio file empty")
                 }
-                return outM4a
+                return outDirect
             }
 
             val rawLen = rawAudio.length()
@@ -118,14 +133,16 @@ object DirectMediaDownloader {
             downloadChunkedWithResume(
                 url = videoUrl,
                 userAgent = ua,
+                referer = referer,
+                cookie = cookie,
                 destFile = outCombined,
                 isCanceled = isCanceled,
                 checkLowStorageMb = checkLowStorageMb
             ) { pct, done, total, speed, eta ->
-                onProgress(pct.coerceIn(0.03f, 0.98f), done, total, speed, eta, "Downloading video")
+                onProgress(pct.coerceIn(0.03f, 0.98f), done, total, speed, eta, "Downloading file")
             }
             if (!outCombined.exists() || outCombined.length() == 0L) {
-                throw IllegalStateException("Downloaded video file is empty")
+                throw IllegalStateException("Downloaded file is empty")
             }
             return outCombined
         }
@@ -147,6 +164,8 @@ object DirectMediaDownloader {
         downloadChunkedWithResume(
             url = videoUrl,
             userAgent = ua,
+            referer = referer,
+            cookie = cookie,
             destFile = videoPart,
             isCanceled = isCanceled,
             checkLowStorageMb = checkLowStorageMb
@@ -158,6 +177,8 @@ object DirectMediaDownloader {
         downloadChunkedWithResume(
             url = audioUrl,
             userAgent = ua,
+            referer = referer,
+            cookie = cookie,
             destFile = audioPart,
             isCanceled = isCanceled,
             checkLowStorageMb = checkLowStorageMb
@@ -230,6 +251,8 @@ object DirectMediaDownloader {
     private fun downloadChunkedWithResume(
         url: String,
         userAgent: String,
+        referer: String?,
+        cookie: String?,
         destFile: File,
         isCanceled: () -> Boolean,
         checkLowStorageMb: (() -> Long?)? = null,
@@ -273,16 +296,25 @@ object DirectMediaDownloader {
             }
         }
 
-        // Probe and stream Chunk 0 immediately with 2MB Range header so GoogleVideo avoids un-ranged throttle
+        // Probe and stream Chunk 0 with 2MB Range header; fall back cleanly to plain GET if third-party server rejects Range
         val firstEnd = CHUNK_BYTES - 1L
-        val firstConn = openRangeConnection(url, userAgent, rangeStart = 0L, rangeEnd = firstEnd)
-        val code: Int
+        var firstConn = openRangeConnection(url, userAgent, referer, cookie, rangeStart = 0L, rangeEnd = firstEnd)
+        var code = firstConn.responseCode
+        if (code == 400 || code == 416 || code == 501) {
+            firstConn.disconnect()
+            firstConn = openRangeConnection(url, userAgent, referer, cookie, rangeStart = null, rangeEnd = null)
+            code = firstConn.responseCode
+        }
         val totalBytes: Long
 
         try {
-            code = firstConn.responseCode
             if (code !in 200..299 && code != 206) {
                 throw IllegalStateException("HTTP $code")
+            }
+
+            val respContentType = firstConn.contentType.orEmpty().lowercase()
+            if (respContentType.startsWith("text/html") && !destFile.extension.equals("html", ignoreCase = true)) {
+                throw IllegalStateException("Link returned an HTML page instead of downloadable media")
             }
 
             totalBytes = if (code == 206) {
@@ -338,6 +370,8 @@ object DirectMediaDownloader {
                         downloadSingleRangeChunk(
                             url = url,
                             userAgent = userAgent,
+                            referer = referer,
+                            cookie = cookie,
                             destFile = destFile,
                             rangeStart = range.first,
                             rangeEnd = range.second,
@@ -362,6 +396,8 @@ object DirectMediaDownloader {
                                     downloadSingleRangeChunk(
                                         url = url,
                                         userAgent = userAgent,
+                                        referer = referer,
+                                        cookie = cookie,
                                         destFile = destFile,
                                         rangeStart = range.first,
                                         rangeEnd = range.second,
@@ -396,6 +432,8 @@ object DirectMediaDownloader {
     private fun downloadSingleRangeChunk(
         url: String,
         userAgent: String,
+        referer: String?,
+        cookie: String?,
         destFile: File,
         rangeStart: Long,
         rangeEnd: Long,
@@ -409,7 +447,7 @@ object DirectMediaDownloader {
         while (offsetInChunk < expectedBytes) {
             if (isCanceled()) throw IllegalStateException("Canceled")
             val reqStart = rangeStart + offsetInChunk
-            val conn = openRangeConnection(url, userAgent, reqStart, rangeEnd)
+            val conn = openRangeConnection(url, userAgent, referer, cookie, reqStart, rangeEnd)
             try {
                 val code = conn.responseCode
                 if (code !in 200..299 && code != 206) {
@@ -449,19 +487,29 @@ object DirectMediaDownloader {
     private fun openRangeConnection(
         url: String,
         userAgent: String,
-        rangeStart: Long,
+        referer: String?,
+        cookie: String?,
+        rangeStart: Long?,
         rangeEnd: Long?
     ): HttpURLConnection {
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 7000
-            readTimeout = 9000
+            connectTimeout = 9000
+            readTimeout = 15000
             instanceFollowRedirects = true
             requestMethod = "GET"
             setRequestProperty("User-Agent", userAgent)
+            if (!referer.isNullOrBlank()) {
+                setRequestProperty("Referer", referer)
+            }
+            if (!cookie.isNullOrBlank()) {
+                setRequestProperty("Cookie", cookie)
+            }
             setRequestProperty("Accept", "*/*")
             setRequestProperty("Accept-Encoding", "identity")
-            val rangeSpec = if (rangeEnd != null) "bytes=$rangeStart-$rangeEnd" else "bytes=$rangeStart-"
-            setRequestProperty("Range", rangeSpec)
+            if (rangeStart != null) {
+                val rangeSpec = if (rangeEnd != null) "bytes=$rangeStart-$rangeEnd" else "bytes=$rangeStart-"
+                setRequestProperty("Range", rangeSpec)
+            }
         }
     }
 
