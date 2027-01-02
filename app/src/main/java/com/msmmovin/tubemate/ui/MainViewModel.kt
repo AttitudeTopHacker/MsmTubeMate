@@ -9,8 +9,10 @@ import com.msmmovin.tubemate.MsmTubeMateApp
 import com.msmmovin.tubemate.data.model.DownloadItem
 import com.msmmovin.tubemate.data.model.DownloadSettings
 import com.msmmovin.tubemate.data.model.LowStorageBannerState
+import com.msmmovin.tubemate.data.model.MediaCategory
 import com.msmmovin.tubemate.data.model.MediaExtractionResult
 import com.msmmovin.tubemate.data.model.MediaFormatOption
+import com.msmmovin.tubemate.data.model.PlatformType
 import com.msmmovin.tubemate.data.model.PlaylistEntryItem
 import com.msmmovin.tubemate.data.model.SavedSite
 import com.msmmovin.tubemate.data.model.SearchResultItem
