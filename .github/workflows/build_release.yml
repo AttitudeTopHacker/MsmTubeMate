@@ -112,11 +112,10 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's New in Msm TubeMate " + tag + "\n"
-              "- **Non-Blocking 2-Stage Download & Merge Pipeline**: Next queued track starts downloading the instant a track begins merging (`MERGING` never blocks `EXTRACTING`/`DOWNLOADING` slots), plus `Semaphore(2)` FFmpeg cap prevents RAM/CPU lag at up to `10` concurrent downloads\n"
-              "- **Strict Portrait App Lock + Fullscreen-Only Landscape**: App stays Portrait everywhere and rotates to `SENSOR_LANDSCAPE` only when tapping Fullscreen (`⛶`) on YouTube or offline videos (with hidden system bars so `CC`/`Gear` never overlap status bar)\n"
-              "- **Keep-Screen-On During Video Playback**: Screen stays awake automatically while YouTube (`/watch` or `/shorts` or Fullscreen) or offline videos play, releasing cleanly on pause\n"
-              "- **Full-Width `16:9` Portrait `/watch` Player**: Fixed centered tiny video box in YouTube WebView + 1-tap URL FocusRequester\n"
-              "- **Mid-Download Offline Recovery, Default Quality Auto-Preset & Missing File Recovery**: Interrupted tracks auto-pause & auto-resume when network returns; Settings default Video/Audio preference pre-selects in sheets; Share sheet live status & Gmail Bug Report"
+              "- **Fixed YouTube `/watch` Player Top Black Gap & Hidden Title/Subscribe Bar**: Reset ancestor padding/margin/box-sizing cleanly inside `#player-container-id` (`56.25vw`) and dynamically sync `.watch-below-the-player` spacer so Video Title, Channel, Subscribe, Likes, and Comments sit flush below the full-width `16:9` player with zero overlap\n"
+              "- **Non-Blocking 2-Stage Download & Merge Pipeline**: Next queued track starts downloading the instant a track begins merging (`MERGING` never blocks `EXTRACTING`/`DOWNLOADING` slots), plus `Semaphore(2)` FFmpeg cap prevents RAM/CPU lag\n"
+              "- **Strict Portrait App Lock + Fullscreen-Only Landscape**: App stays Portrait everywhere and rotates to `SENSOR_LANDSCAPE` only when tapping Fullscreen (`⛶`) on YouTube or offline videos (with hidden system bars)\n"
+              "- **Keep-Screen-On During Video Playback**: Screen stays awake automatically while YouTube (`/watch` or `/shorts` or Fullscreen) or offline videos play"
           )
 
           def api(url, method="GET", payload=None):

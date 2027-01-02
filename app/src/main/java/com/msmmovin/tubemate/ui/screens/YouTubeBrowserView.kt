@@ -96,16 +96,130 @@ import java.net.URLEncoder
 private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
 
 /**
- * Lightweight SPA URL tracker + one-shot /watch 16:9 layout lock for YouTube without CSS timer thrashing.
+ * Lightweight SPA URL tracker + self-correcting /watch 16:9 layout & spacer sync without timer thrashing.
  */
 private const val YT_SPA_URL_HOOK_JS = """
     (function() {
+        var resetWatchTweaks = function() {
+            try {
+                var els = document.querySelectorAll('[data-msm-vfix="1"]');
+                for (var i = 0; i < els.length; i++) {
+                    var el = els[i];
+                    ['margin-top','padding-top','padding-bottom','top','left','width','height','transform','object-fit'].forEach(function(prop) {
+                        el.style.removeProperty(prop);
+                    });
+                    el.removeAttribute('data-msm-vfix');
+                }
+                var topEls = document.querySelectorAll('[data-msm-topfix="1"]');
+                for (var j = 0; j < topEls.length; j++) {
+                    topEls[j].style.removeProperty('top');
+                    topEls[j].removeAttribute('data-msm-topfix');
+                }
+                var sp = document.getElementById('msm-yt-spacer');
+                if (sp && sp.parentNode) sp.parentNode.removeChild(sp);
+                window.__msmLastPc = null;
+                window.__msmLastVid = null;
+                window.__msmLastBelow = null;
+            } catch (e) {}
+        };
+
+        var syncWatchGeometry = function() {
+            try {
+                var pc = document.getElementById('player-container-id') || document.querySelector('ytm-watch .player-container');
+                if (!pc) return;
+                var vid = pc.querySelector('video');
+                var below = document.querySelector('ytm-watch .watch-below-the-player')
+                    || document.querySelector('ytm-watch ytm-single-column-watch-next-results-renderer')
+                    || document.querySelector('.watch-below-the-player');
+
+                var curHref = window.location.href || '';
+                var curW = window.innerWidth || document.documentElement.clientWidth || 0;
+                if (!window.__msmForceLayout &&
+                    pc === window.__msmLastPc &&
+                    vid === window.__msmLastVid &&
+                    below === window.__msmLastBelow &&
+                    curHref === window.__msmLastLayoutHref &&
+                    curW === window.__msmLastLayoutW) {
+                    return;
+                }
+                window.__msmForceLayout = false;
+                window.__msmLastPc = pc;
+                window.__msmLastVid = vid;
+                window.__msmLastBelow = below;
+                window.__msmLastLayoutHref = curHref;
+                window.__msmLastLayoutW = curW;
+
+                // Strip any inherited padding-top/margin-top/top offsets on ancestors between <video> and #player-container-id
+                if (vid) {
+                    var cur = vid;
+                    while (cur && cur !== pc) {
+                        cur.setAttribute('data-msm-vfix', '1');
+                        cur.style.setProperty('margin-top', '0px', 'important');
+                        cur.style.setProperty('padding-top', '0px', 'important');
+                        cur.style.setProperty('padding-bottom', '0px', 'important');
+                        cur.style.setProperty('top', '0px', 'important');
+                        cur.style.setProperty('left', '0px', 'important');
+                        cur.style.setProperty('width', '100%', 'important');
+                        cur.style.setProperty('height', '100%', 'important');
+                        cur.style.setProperty('transform', 'none', 'important');
+                        if (cur.tagName === 'VIDEO') {
+                            cur.style.setProperty('object-fit', 'contain', 'important');
+                        }
+                        cur = cur.parentElement;
+                    }
+                }
+
+                var hdr = document.querySelector('#header-bar, ytm-mobile-topbar-renderer, header.mobile-topbar-header');
+                var hdrRect = hdr ? hdr.getBoundingClientRect() : null;
+                var pcStyle = window.getComputedStyle(pc);
+                var pcRect = pc.getBoundingClientRect();
+
+                if (pcStyle && pcStyle.position === 'fixed' && hdrRect && hdrRect.height > 10 && window.scrollY < 8) {
+                    var expectedTop = (hdrRect.top >= -2 && hdrRect.bottom > 0) ? Math.round(hdrRect.bottom) : 0;
+                    if (Math.abs(pcRect.top - expectedTop) > 3 && pcRect.top < expectedTop + 120) {
+                        pc.setAttribute('data-msm-topfix', '1');
+                        pc.style.setProperty('top', expectedTop + 'px', 'important');
+                        pcRect = pc.getBoundingClientRect();
+                    }
+                }
+
+                // Keep Title/Channel/Subscribe/Comments cleanly below fixed 16:9 player instead of getting covered
+                if (below) {
+                    var sp = document.getElementById('msm-yt-spacer');
+                    if (pcStyle && pcStyle.position === 'fixed') {
+                        var curSpH = sp ? (parseFloat(sp.style.height) || 0) : 0;
+                        var belowRect = below.getBoundingClientRect();
+                        var hdrH = (hdrRect && hdrRect.height > 10 && hdrRect.height < 96) ? Math.round(hdrRect.height) : 48;
+                        var playerH = Math.round(pcRect.height || ((curW || 360) * 9 / 16));
+                        var fixedBottomAtZero = (window.scrollY < 4)
+                            ? Math.round(pcRect.bottom)
+                            : Math.round(Math.max(hdrH, pcRect.top) + playerH);
+                        var naturalBelowDocTop = belowRect.top + window.scrollY - curSpH;
+                        var needed = Math.max(0, Math.round(fixedBottomAtZero - naturalBelowDocTop));
+                        if (needed > 2) {
+                            if (!sp) {
+                                sp = document.createElement('div');
+                                sp.id = 'msm-yt-spacer';
+                                sp.style.cssText = 'display:block;width:100%;margin:0;padding:0;pointer-events:none;background:transparent;';
+                                if (below.parentNode) below.parentNode.insertBefore(sp, below);
+                            }
+                            if (Math.abs(curSpH - needed) > 2) {
+                                sp.style.height = needed + 'px';
+                            }
+                        } else if (sp && sp.style.height !== '0px') {
+                            sp.style.height = '0px';
+                        }
+                    } else if (sp && sp.style.height !== '0px') {
+                        sp.style.height = '0px';
+                    }
+                }
+            } catch (e) {}
+        };
+
         var applyPlayerLayout = function() {
             try {
                 var isWatch = !!(window.location.pathname && window.location.pathname.indexOf('/watch') === 0);
                 var wantState = (isWatch && !window.__msmIsFullscreen) ? 'watch' : 'none';
-                if (window.__msmLayoutState === wantState) return;
-                window.__msmLayoutState = wantState;
 
                 var styleId = 'msm-yt-player-fix';
                 var style = document.getElementById(styleId);
@@ -116,18 +230,37 @@ private const val YT_SPA_URL_HOOK_JS = """
                 }
                 if (!style) return;
 
+                if (window.__msmStyleState !== wantState) {
+                    window.__msmStyleState = wantState;
+                    window.__msmForceLayout = true;
+                    if (wantState === 'watch') {
+                        style.textContent = [
+                            'ytm-watch #player-container-id, #player-container-id, ytm-watch .player-container { width: 100vw !important; max-width: 100vw !important; height: 56.25vw !important; min-height: 56.25vw !important; max-height: 56.25vw !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box !important; overflow: hidden !important; background: #000 !important; }',
+                            '#player-container-id ytm-player, #player-container-id .player-size, #player-container-id #player, #player-container-id #movie_player, #player-container-id .html5-video-player, #player-container-id .html5-video-container, ytm-watch .player-container ytm-player, ytm-watch .player-container .player-size, ytm-watch .player-container #player, ytm-watch .player-container #movie_player, ytm-watch .player-container .html5-video-player, ytm-watch .player-container .html5-video-container { width: 100% !important; height: 100% !important; min-height: 0 !important; max-height: none !important; left: 0 !important; top: 0 !important; margin: 0 !important; padding: 0 !important; box-sizing: border-box !important; transform: none !important; }',
+                            '#movie_player video.html5-main-video, #player-container-id video.html5-main-video { position: absolute !important; width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; margin: 0 !important; padding: 0 !important; transform: none !important; object-fit: contain !important; }'
+                        ].join(' ');
+                        setTimeout(function() {
+                            try {
+                                window.dispatchEvent(new Event('resize'));
+                                window.__msmForceLayout = true;
+                                syncWatchGeometry();
+                            } catch (e) {}
+                        }, 220);
+                        setTimeout(function() {
+                            try {
+                                window.__msmForceLayout = true;
+                                syncWatchGeometry();
+                            } catch (e) {}
+                        }, 750);
+                    } else {
+                        style.textContent = '';
+                        resetWatchTweaks();
+                        window.dispatchEvent(new Event('resize'));
+                    }
+                }
+
                 if (wantState === 'watch') {
-                    style.textContent = [
-                        'ytm-watch #player-container-id, #player-container-id, .player-container, ytm-player { width: 100vw !important; max-width: 100vw !important; height: 56.25vw !important; min-height: 56.25vw !important; max-height: none !important; background: #000 !important; }',
-                        '#player, #movie_player, .html5-video-player, .html5-video-container { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
-                        '#movie_player video.html5-main-video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }'
-                    ].join('\n');
-                    setTimeout(function() {
-                        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-                    }, 220);
-                } else {
-                    style.textContent = '';
-                    window.dispatchEvent(new Event('resize'));
+                    syncWatchGeometry();
                 }
             } catch (e) {}
         };
@@ -160,6 +293,9 @@ private const val YT_SPA_URL_HOOK_JS = """
                 var href = window.location.href;
                 if (href && href !== window.__msmLastHref) {
                     window.__msmLastHref = href;
+                    window.__msmForceLayout = true;
+                    setTimeout(applyPlayerLayout, 250);
+                    setTimeout(applyPlayerLayout, 750);
                     if (window.MsmYtBridge) {
                         window.MsmYtBridge.onUrlChanged(href);
                     }
@@ -174,6 +310,25 @@ private const val YT_SPA_URL_HOOK_JS = """
         ['play', 'playing', 'pause', 'ended', 'emptied', 'waiting'].forEach(function(evt) {
             document.addEventListener(evt, reportPlaying, true);
         });
+        document.addEventListener('loadedmetadata', function() {
+            window.__msmForceLayout = true;
+            applyPlayerLayout();
+        }, true);
+        window.addEventListener('resize', function() {
+            window.__msmForceLayout = true;
+            applyPlayerLayout();
+        });
+        window.addEventListener('scroll', function() {
+            if (window.__msmStyleState === 'watch') {
+                var topFixEl = document.querySelector('[data-msm-topfix="1"]');
+                if (topFixEl) {
+                    var hdr = document.querySelector('#header-bar, ytm-mobile-topbar-renderer, header.mobile-topbar-header');
+                    var hr = hdr ? hdr.getBoundingClientRect() : null;
+                    var expTop = (hr && hr.top >= -2 && hr.bottom > 0) ? Math.round(hr.bottom) : 0;
+                    topFixEl.style.setProperty('top', expTop + 'px', 'important');
+                }
+            }
+        }, { passive: true });
         var origPush = history.pushState;
         history.pushState = function() {
             var res = origPush.apply(this, arguments);
@@ -188,7 +343,10 @@ private const val YT_SPA_URL_HOOK_JS = """
         };
         window.addEventListener('popstate', emitIfChanged);
         window.addEventListener('hashchange', emitIfChanged);
-        window.addEventListener('yt-navigate-finish', emitIfChanged);
+        window.addEventListener('yt-navigate-finish', function() {
+            window.__msmForceLayout = true;
+            emitIfChanged();
+        });
         setInterval(emitIfChanged, 600);
         emitIfChanged();
     })();
@@ -339,7 +497,7 @@ fun InAppSiteBrowserWindow(
                     customFullscreenView = view
                     customViewCallback = callback
                     targetWebView.evaluateJavascript(
-                        "window.__msmIsFullscreen=true;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                        "window.__msmIsFullscreen=true;window.__msmForceLayout=true;window.__msmApplyLayout&&window.__msmApplyLayout();",
                         null
                     )
                     UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = true)
@@ -351,7 +509,7 @@ fun InAppSiteBrowserWindow(
                     customFullscreenView = null
                     UrlAndFileUtils.setVideoFullscreenMode(activity, fullscreen = false)
                     targetWebView.evaluateJavascript(
-                        "window.__msmIsFullscreen=false;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                        "window.__msmIsFullscreen=false;window.__msmForceLayout=true;window.__msmApplyLayout&&window.__msmApplyLayout();",
                         null
                     )
                 }
@@ -438,7 +596,7 @@ fun InAppSiteBrowserWindow(
                 customViewCallback = null
                 customFullscreenView = null
                 webView.evaluateJavascript(
-                    "window.__msmIsFullscreen=false;window.__msmApplyLayout&&window.__msmApplyLayout();",
+                    "window.__msmIsFullscreen=false;window.__msmForceLayout=true;window.__msmApplyLayout&&window.__msmApplyLayout();",
                     null
                 )
             }
