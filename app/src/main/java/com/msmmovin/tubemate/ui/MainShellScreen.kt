@@ -106,6 +106,9 @@ fun MainShellScreen(viewModel: MainViewModel) {
     val searchError by viewModel.searchError.collectAsState()
     val searchHistory by viewModel.searchHistory.collectAsState()
     val savedSites by viewModel.savedSites.collectAsState()
+    val browserTabs by viewModel.browserTabs.collectAsState()
+    val activeBrowserTabId by viewModel.activeBrowserTabId.collectAsState()
+    val idmInspectionState by viewModel.idmInspectionState.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val isQueuePaused by viewModel.isQueuePaused.collectAsState()
     val lowStorageBanner by viewModel.lowStorageBanner.collectAsState()
@@ -127,6 +130,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 it.status == DownloadStatus.MERGING
         }
     }
+    val addLinkProbeState by viewModel.addLinkProbeState.collectAsState()
 
     AmbientGlassBackground {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -152,7 +156,10 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         onClearResults = viewModel::clearSearchResults,
                         savedSites = savedSites,
                         downloadSettings = downloadSettings,
-                        onOpenSiteBrowser = { site -> activeBrowserSite = site },
+                        onOpenSiteBrowser = { site ->
+                            viewModel.openSiteTab(site)
+                            activeBrowserSite = site
+                        },
                         onAddCustomSite = viewModel::addCustomSite,
                         onRemoveCustomSite = viewModel::removeCustomSite,
                         onOpenStatusSaver = { showStatusSaver = true },
@@ -163,7 +170,21 @@ fun MainShellScreen(viewModel: MainViewModel) {
                         downloads = downloads,
                         isQueuePaused = isQueuePaused,
                         lowStorageBanner = lowStorageBanner,
+                        configuredChannels = downloadSettings.directDownloadChannels,
+                        addLinkProbeState = addLinkProbeState,
+                        onOpenAddLink = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                            val clipUrl = UrlAndFileUtils.extractFirstUrl(clipText)
+                            viewModel.openAddLinkDialog(clipUrl)
+                        },
+                        onDismissAddLink = viewModel::dismissAddLinkDialog,
+                        onConnectAddLink = viewModel::connectAddLink,
+                        onInvalidateAddLink = viewModel::invalidateAddLinkProbe,
+                        onSubmitAddLink = viewModel::submitAddLinkDownload,
                         onToggleQueuePause = viewModel.downloadCoordinator::toggleQueuePaused,
+                        onPauseTask = viewModel.downloadCoordinator::pauseTask,
+                        onResumeTask = viewModel.downloadCoordinator::resumeTask,
                         onResumeLowStorage = viewModel::resumeFromLowStorage,
                         onCancel = viewModel.downloadCoordinator::cancelTask,
                         onRetry = viewModel.downloadCoordinator::retryTask,
@@ -197,7 +218,7 @@ fun MainShellScreen(viewModel: MainViewModel) {
                 )
             }
 
-            // Full-Screen New Window for YouTube / Platform Browsing
+            // Full-Screen New Window for Multi-Tab Browsing
             AnimatedVisibility(
                 visible = activeBrowserSite != null,
                 enter = slideInVertically { it / 8 } + fadeIn(),
@@ -207,15 +228,27 @@ fun MainShellScreen(viewModel: MainViewModel) {
                     InAppSiteBrowserWindow(
                         site = site,
                         savedSites = savedSites,
+                        tabs = browserTabs,
+                        activeTabId = activeBrowserTabId,
                         activeDownloadCount = activeDownloadCount,
-                        onSwitchSite = { targetSite -> activeBrowserSite = targetSite },
+                        idmInspectionState = idmInspectionState,
+                        onSelectTab = viewModel::selectBrowserTab,
+                        onCreateNewTab = viewModel::createNewBrowserTab,
+                        onUpdateTabMeta = viewModel::updateBrowserTabMeta,
+                        onCloseTab = viewModel::closeBrowserTab,
+                        onOpenIdmMenu = viewModel::openIdmMenuAndInspect,
+                        onDismissIdmMenu = viewModel::dismissIdmMenu,
+                        onSelectIdmChoice = viewModel::downloadIdmChoice,
                         onOpenDownloadsTab = {
                             activeBrowserSite = null
                             selectedTab = 1
                         },
                         onExtractVideoOrPlaylist = viewModel::extractUrl,
                         onStartDirectDownload = viewModel::startDirectBrowserDownload,
-                        onClose = { activeBrowserSite = null }
+                        onClose = {
+                            viewModel.dismissIdmMenu()
+                            activeBrowserSite = null
+                        }
                     )
                 }
             }

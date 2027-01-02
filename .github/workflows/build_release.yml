@@ -112,10 +112,11 @@ jobs:
           notes = (
               "Native Kotlin + Jetpack Compose Android Build — **arm64-v8a only** (**ORG: msm.movin 2022**).\n\n"
               "### What's New in Msm TubeMate " + tag + "\n"
-              "- **Snaptube-Style Dark Glass Browser Header**: Clean 1-row top chrome with Quick Sites/Home switcher `[N]`, spacious readable URL/Search pill (`🔒 https://...  ↻` with emerald HTTPS padlock & inline Reload, plus 1-tap Google/YouTube search chips while typing), Downloads queue badge, and `⋮` More Menu (Back/Forward/Google/Desktop Mode/Scan Videos/Copy/Exit)\n"
-              "- **Universal Website Video, Movie & File Downloading**: Added `WebView.setDownloadListener` confirmation dialog + live WebView media sniffer (`MP4`, `MKV`, `WebM`, `HLS .m3u8`, `MP3`) supporting Google-found movie/video sites with `Referer` + `Cookie` + `User-Agent` pass-through & non-ranged HTTP fallback\n"
-              "- **Aurora Hero Click & Scroll Stability**: Draw-phase GPU `OrgShimmerText`, explicit `LazyColumn` item keys, and Compose BOM `2026.03.01` (`foundation 1.10.6`)\n"
-              "- **Clean YouTube `/watch` `16:9` Portrait Player & Fullscreen-Only Landscape**"
+              "- **Left-Side Dark Frosted Glass Tabs Drawer**: Real numbered browser tabs (`1.`, `2.`, ...) persisted across sessions, with `≡ Tabs 🔍` header, `✕` close buttons, `target=\"_blank\"` tab capture, and `[ ⏻ Exit | ← | 🏠 | → | + New Tab ]` controls\n"
+              "- **IDM+-Style Top-Bar `⬇` Extractor (Red Count Badge)**: Live red count badge of detected/extractable video links; tapping shows resolutions (`144p..4K`, `768x1080`, `MP3`) + real sizes and starts download immediately while staying on the same webpage\n"
+              "- **YouTube-Only Bottom Dock + Google Shortcut**: Kept YouTube's `Playlist` + `Download Video / MP3` bottom dock intact, removed the bottom dock on Instagram/TikTok/X/Facebook/other sites, and added **Google** right beside YouTube on the main Explore page\n"
+              "- **Unified Downloads Screen + Slide-Hide `+ Add Link`**: Search bar with animated slide-out `+ Add Link` button, `All | Video | Audio | Files (.ISO/.ZIP)` filters, uniform cards with `Resumable` / `No Resume` badges, and clean 1DM+-style `Download file!` popup (`CONNECT → START` auto-fill)\n"
+              "- **Fast Multi-Channel Engine (`Auto | 4 | 8 Default | 16 | 32`)**: Pooled OkHttp + 256 KB FileChannel + Dynamic Segmentation & Work-Stealing + real `.part` Pause/Resume, plus YouTube `googlevideo.com` 2 MB burst optimization & `yt-dlp --continue` resume"
           )
 
           def api(url, method="GET", payload=None):

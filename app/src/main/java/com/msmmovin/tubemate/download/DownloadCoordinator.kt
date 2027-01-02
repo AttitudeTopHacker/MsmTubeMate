@@ -53,6 +53,7 @@ class DownloadCoordinator(
     private val dispatchMutex = Mutex()
     private val nextSequence = AtomicLong(1L)
     private val sessionFormats = ConcurrentHashMap<String, MediaFormatOption>()
+    private val pausedTaskIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
@@ -155,9 +156,15 @@ class DownloadCoordinator(
 
     fun enqueueSingle(
         extraction: MediaExtractionResult,
-        format: MediaFormatOption
+        format: MediaFormatOption,
+        startImmediately: Boolean = true,
+        supportsResumeHint: Boolean = true,
+        initialChannelsHint: Int = 1,
+        wifiOnlyOverride: Boolean = false
     ): DownloadItem {
         val seq = nextSequence.getAndIncrement()
+        val initialStatus = if (startImmediately) DownloadStatus.QUEUED else DownloadStatus.PAUSED
+        val initialDetail = if (startImmediately) "Waiting in queue..." else "Added to queue (Paused)"
         val task = DownloadItem(
             id = UUID.randomUUID().toString(),
             title = extraction.title,
@@ -167,18 +174,30 @@ class DownloadCoordinator(
             platform = extraction.platform.displayName,
             thumbnailUrl = extraction.thumbnailUrl,
             isAudio = format.category == MediaCategory.AUDIO,
-            status = DownloadStatus.QUEUED,
-            statusDetail = "Waiting in queue...",
+            status = initialStatus,
+            statusDetail = initialDetail,
+            totalBytes = format.estimatedSizeBytes ?: 0L,
             sequenceOrder = seq,
             playlistIndex = 0,
             playlistTotal = 0,
             formatSelector = format.ytDlpFormatSelector,
-            audioQualityArg = format.audioQualityArg.orEmpty()
+            audioQualityArg = format.audioQualityArg.orEmpty(),
+            supportsResume = supportsResumeHint,
+            activeChannels = initialChannelsHint.coerceAtLeast(1),
+            wifiOnlyOverride = wifiOnlyOverride,
+            refererUrl = format.directReferer.orEmpty(),
+            userAgent = format.directUserAgent.orEmpty(),
+            cookie = format.directCookie.orEmpty()
         )
         sessionFormats[task.id] = format
+        if (!startImmediately) {
+            pausedTaskIds.add(task.id)
+        }
         _downloads.update { it + task }
         scope.launch { storageManager.saveDownloadRecords(_downloads.value) }
-        dispatchNextTasks()
+        if (startImmediately) {
+            dispatchNextTasks()
+        }
         return task
     }
 
@@ -335,7 +354,8 @@ class DownloadCoordinator(
                 list.map { item ->
                     if (item.status == DownloadStatus.QUEUED) {
                         sessionFormats.remove(item.id)
-                        item.copy(status = DownloadStatus.CANCELED, statusDetail = "Queue canceled")
+                        File(context.filesDir, "ytdl_staging/${item.id}").deleteRecursively()
+                        item.copy(status = DownloadStatus.CANCELED, speedText = "", statusDetail = "Queue canceled")
                     } else {
                         item
                     }
@@ -384,13 +404,11 @@ class DownloadCoordinator(
                     index < queuedInOrder.size
                 ) {
                     val nextTask = queuedInOrder[index++]
+                    pausedTaskIds.remove(nextTask.id)
                     updateTask(nextTask.id) {
                         it.copy(
                             status = DownloadStatus.EXTRACTING,
                             statusDetail = if (it.playlistIndex > 0) "Preparing #${it.playlistIndex}..." else "Preparing stream...",
-                            progress = 0f,
-                            downloadedBytes = 0L,
-                            totalBytes = 0L,
                             speedText = "",
                             etaSeconds = -1L
                         )
@@ -401,7 +419,13 @@ class DownloadCoordinator(
                     val format = sessionFormats[nextTask.id] ?: rebuildFormatFromItem(nextTask)
                     scope.launch {
                         try {
-                            runTask(nextTask.id, format, settings.wifiOnly, settings.fastFragmentDownload)
+                            runTask(
+                                taskId = nextTask.id,
+                                format = format,
+                                wifiOnly = settings.wifiOnly,
+                                fastFragments = settings.fastFragmentDownload,
+                                directChannels = settings.directDownloadChannels
+                            )
                         } finally {
                             sessionFormats.remove(nextTask.id)
                             dispatchNextTasks()
@@ -416,16 +440,22 @@ class DownloadCoordinator(
         taskId: String,
         format: MediaFormatOption,
         wifiOnly: Boolean,
-        fastFragments: Boolean
+        fastFragments: Boolean,
+        directChannels: Int
     ) {
         val current = _downloads.value.firstOrNull { it.id == taskId } ?: return
         if (current.status == DownloadStatus.CANCELED) return
+        if (pausedTaskIds.contains(taskId) || current.status == DownloadStatus.PAUSED) {
+            updateTask(taskId) { it.copy(status = DownloadStatus.PAUSED, speedText = "", statusDetail = "Paused") }
+            storageManager.saveDownloadRecords(_downloads.value)
+            return
+        }
 
-        if (wifiOnly && !UrlAndFileUtils.isWifiConnected(context)) {
+        if ((wifiOnly || current.wifiOnlyOverride) && !UrlAndFileUtils.isWifiConnected(context)) {
             updateTask(taskId) {
                 it.copy(
                     status = DownloadStatus.FAILED,
-                    statusDetail = "Wi-Fi Only mode enabled in Download Settings"
+                    statusDetail = "Wi-Fi Only mode enabled — Connect Wi-Fi & tap Retry"
                 )
             }
             storageManager.saveDownloadRecords(_downloads.value)
@@ -466,9 +496,9 @@ class DownloadCoordinator(
                     updateTask(taskId) { it.copy(formatLabel = resolvedLabel) }
                 }
 
-                var directMaxProgress = 0f
-                var directMaxDownloaded = 0L
-                var directMaxTotal = 0L
+                var directMaxProgress = current.progress
+                var directMaxDownloaded = current.downloadedBytes
+                var directMaxTotal = current.totalBytes
                 var directDispatchedNextOnMerge = false
 
                 producedFile = runCatching {
@@ -477,8 +507,13 @@ class DownloadCoordinator(
                         format = directFormat,
                         stagingDir = stagingDir,
                         safeTitle = safeTitle,
+                        requestedChannels = directChannels,
                         isCanceled = {
                             _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
+                        },
+                        isPaused = {
+                            pausedTaskIds.contains(taskId) ||
+                                _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.PAUSED
                         },
                         checkLowStorageMb = {
                             val limit = cachedStorageLimitMb
@@ -487,16 +522,25 @@ class DownloadCoordinator(
                                 val free = UrlAndFileUtils.getAvailableStorageMb(context)
                                 if (systemStorageLow || free < limit) free else null
                             }
+                        },
+                        onCapabilitiesDetected = { supportsResume, activeCh, detectedTotal ->
+                            updateTask(taskId) {
+                                it.copy(
+                                    supportsResume = supportsResume,
+                                    activeChannels = activeCh,
+                                    totalBytes = if (detectedTotal > 0L) maxOf(it.totalBytes, detectedTotal) else it.totalBytes
+                                )
+                            }
                         }
                     ) { progress, doneBytes, totalBytes, speed, eta, stage ->
                         val isMerging = "Merging" in stage || "Converting" in stage
-                        directMaxProgress = maxOf(directMaxProgress, progress).coerceIn(0.03f, 0.99f)
+                        directMaxProgress = maxOf(directMaxProgress, progress).coerceIn(0.02f, 0.99f)
                         directMaxTotal = maxOf(directMaxTotal, totalBytes)
                         directMaxDownloaded = maxOf(directMaxDownloaded, doneBytes).let { d ->
                             if (directMaxTotal > 0L) d.coerceAtMost(directMaxTotal) else d
                         }
                         updateTask(taskId) {
-                            if (it.status == DownloadStatus.CANCELED) {
+                            if (it.status == DownloadStatus.CANCELED || pausedTaskIds.contains(taskId)) {
                                 it
                             } else {
                                 it.copy(
@@ -516,7 +560,16 @@ class DownloadCoordinator(
                         }
                     }
                 }.onFailure { err ->
-                    if (err is DirectMediaDownloader.LowStoragePauseException) throw err
+                    if (err is DirectMediaDownloader.LowStoragePauseException ||
+                        err is DirectMediaDownloader.UserPausedException
+                    ) {
+                        throw err
+                    }
+                    // For explicit direct file URLs (ISO/ZIP/APK/MKV/MP4), fail immediately with exact HTTP/network message instead of falling back to yt-dlp
+                    val isExplicitWebFile = format.id.startsWith("web_direct_") || format.id.startsWith("add_link_")
+                    if (isExplicitWebFile && !isHlsOrDash) {
+                        throw err
+                    }
                     Log.w("DownloadCoordinator", "Direct download fallback for ${current.title}: ${err.message}")
                 }.getOrNull()
 
@@ -741,7 +794,16 @@ class DownloadCoordinator(
                 )
             }
         } catch (t: Throwable) {
-            stagingDir.deleteRecursively()
+            val userPausedErr = t is DirectMediaDownloader.UserPausedException ||
+                t.cause is DirectMediaDownloader.UserPausedException ||
+                pausedTaskIds.contains(taskId)
+            if (userPausedErr) {
+                updateTask(taskId) {
+                    if (it.status == DownloadStatus.CANCELED) it
+                    else it.copy(status = DownloadStatus.PAUSED, speedText = "", statusDetail = "Paused")
+                }
+                return
+            }
             val lowStorageErr = t as? DirectMediaDownloader.LowStoragePauseException
                 ?: (t.cause as? DirectMediaDownloader.LowStoragePauseException)
             if (lowStorageErr != null) {
@@ -749,6 +811,10 @@ class DownloadCoordinator(
                 return
             }
             val wasCanceled = _downloads.value.firstOrNull { it.id == taskId }?.status == DownloadStatus.CANCELED
+            val keepPartForRetry = !wasCanceled && (_downloads.value.firstOrNull { it.id == taskId }?.supportsResume == true)
+            if (!keepPartForRetry) {
+                stagingDir.deleteRecursively()
+            }
             if (!wasCanceled) {
                 if (!UrlAndFileUtils.isNetworkConnected(context)) {
                     pauseAllForOffline(interruptedTaskId = taskId)
@@ -776,9 +842,6 @@ class DownloadCoordinator(
                 when {
                     item.id == interruptedTaskId -> item.copy(
                         status = DownloadStatus.QUEUED,
-                        progress = 0f,
-                        downloadedBytes = 0L,
-                        totalBytes = 0L,
                         speedText = "",
                         etaSeconds = -1L,
                         statusDetail = "Waiting for internet..."
@@ -800,9 +863,6 @@ class DownloadCoordinator(
                 when {
                     item.id == interruptedTaskId -> item.copy(
                         status = DownloadStatus.QUEUED,
-                        progress = 0f,
-                        downloadedBytes = 0L,
-                        totalBytes = 0L,
                         speedText = "",
                         etaSeconds = -1L,
                         statusDetail = pauseDetail
@@ -815,10 +875,20 @@ class DownloadCoordinator(
         scope.launch { storageManager.saveDownloadRecords(_downloads.value) }
     }
 
-    fun cancelTask(taskId: String) {
-        sessionFormats.remove(taskId)
+    fun pauseTask(taskId: String) {
+        val current = _downloads.value.firstOrNull { it.id == taskId } ?: return
+        if (!current.supportsResume && current.status == DownloadStatus.DOWNLOADING) {
+            // Non-resumable active downloads cannot pause mid-stream; caller confirms cancel or keeps running
+            return
+        }
+        pausedTaskIds.add(taskId)
         updateTask(taskId) {
-            it.copy(status = DownloadStatus.CANCELED, statusDetail = "Canceled")
+            it.copy(
+                status = DownloadStatus.PAUSED,
+                speedText = "",
+                etaSeconds = -1L,
+                statusDetail = "Paused"
+            )
         }
         ytDlpEngine.cancelDownload(taskId)
         scope.launch {
@@ -827,10 +897,51 @@ class DownloadCoordinator(
         }
     }
 
+    fun resumeTask(taskId: String) {
+        val current = _downloads.value.firstOrNull { it.id == taskId } ?: return
+        pausedTaskIds.remove(taskId)
+        val format = sessionFormats[taskId] ?: rebuildFormatFromItem(current)
+        sessionFormats[taskId] = format
+        val resetZero = !current.supportsResume || current.downloadedBytes <= 0L
+        updateTask(taskId) {
+            it.copy(
+                status = DownloadStatus.QUEUED,
+                progress = if (resetZero) 0f else it.progress,
+                downloadedBytes = if (resetZero) 0L else it.downloadedBytes,
+                etaSeconds = -1L,
+                speedText = "",
+                statusDetail = if (!resetZero) "Resuming download..." else "Waiting in queue..."
+            )
+        }
+        scope.launch {
+            storageManager.saveDownloadRecords(_downloads.value)
+            pausedForLowStorage = false
+            _lowStorageBanner.value = null
+            _isQueuePaused.value = false
+            dispatchNextTasks()
+        }
+    }
+
+    fun cancelTask(taskId: String) {
+        pausedTaskIds.remove(taskId)
+        sessionFormats.remove(taskId)
+        updateTask(taskId) {
+            it.copy(status = DownloadStatus.CANCELED, speedText = "", statusDetail = "Canceled")
+        }
+        ytDlpEngine.cancelDownload(taskId)
+        File(context.filesDir, "ytdl_staging/$taskId").deleteRecursively()
+        scope.launch {
+            storageManager.saveDownloadRecords(_downloads.value)
+            dispatchNextTasks()
+        }
+    }
+
     fun deleteTaskRecord(item: DownloadItem) {
+        pausedTaskIds.remove(item.id)
         sessionFormats.remove(item.id)
         scope.launch {
             runCatching {
+                File(context.filesDir, "ytdl_staging/${item.id}").deleteRecursively()
                 if (item.filePath.startsWith("content://")) {
                     context.contentResolver.delete(Uri.parse(item.filePath), null, null)
                 } else if (item.filePath.isNotBlank()) {
@@ -887,17 +998,18 @@ class DownloadCoordinator(
     }
 
     fun retryTask(item: DownloadItem) {
+        pausedTaskIds.remove(item.id)
         val format = rebuildFormatFromItem(item)
         sessionFormats[item.id] = format
+        val resetZero = !item.supportsResume || item.downloadedBytes <= 0L
         updateTask(item.id) {
             it.copy(
                 status = DownloadStatus.QUEUED,
-                progress = 0f,
+                progress = if (resetZero) 0f else it.progress,
                 etaSeconds = -1L,
-                downloadedBytes = 0L,
-                totalBytes = 0L,
+                downloadedBytes = if (resetZero) 0L else it.downloadedBytes,
                 speedText = "",
-                statusDetail = "Waiting in queue..."
+                statusDetail = if (!resetZero) "Resuming download..." else "Waiting in queue..."
             )
         }
         scope.launch {
@@ -926,7 +1038,7 @@ class DownloadCoordinator(
         }
         val audioQuality = item.audioQualityArg.takeIf { it.isNotBlank() }
             ?: if (item.isAudio && !item.extension.equals("m4a", ignoreCase = true)) "128K" else null
-        val isDirectWebMedia = item.platform == PlatformType.WEB.displayName &&
+        val isDirectWebMedia = (item.platform == PlatformType.WEB.displayName || item.platform == "Direct") &&
             item.sourceUrl.startsWith("http")
         return MediaFormatOption(
             id = "fmt_${item.id}",
@@ -937,8 +1049,12 @@ class DownloadCoordinator(
             ytDlpFormatSelector = selector,
             audioExtractFormat = if (item.isAudio) item.extension else null,
             audioQualityArg = audioQuality,
+            estimatedSizeBytes = item.totalBytes.takeIf { it > 0L },
             directVideoUrl = if (isDirectWebMedia && !item.isAudio) item.sourceUrl else null,
-            directAudioUrl = if (isDirectWebMedia && item.isAudio) item.sourceUrl else null
+            directAudioUrl = if (isDirectWebMedia && item.isAudio) item.sourceUrl else null,
+            directUserAgent = item.userAgent.takeIf { it.isNotBlank() },
+            directReferer = item.refererUrl.takeIf { it.isNotBlank() },
+            directCookie = item.cookie.takeIf { it.isNotBlank() }
         )
     }
 
@@ -977,13 +1093,12 @@ class DownloadCoordinator(
             else -> if (isActualAudio) "audio/*" else if (isActualVideo) "video/*" else "application/octet-stream"
         }
 
-        // Preserve deterministic alphabetical series ordering in phone Gallery/File Manager for playlists!
         val finalName = if (playlistIndex > 0) {
             val padWidth = maxOf(3, playlistTotal.toString().length)
             val prefix = playlistIndex.toString().padStart(padWidth, '0')
             "${prefix}_$cleanTitle.$ext"
         } else {
-            "${cleanTitle}_${System.currentTimeMillis() % 10000}.$ext"
+            "$cleanTitle.$ext"
         }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

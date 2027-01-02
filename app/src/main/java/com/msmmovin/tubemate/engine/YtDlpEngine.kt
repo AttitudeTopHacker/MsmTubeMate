@@ -381,8 +381,7 @@ class YtDlpEngine(
             addOption("-o", outputTemplate)
             addOption("--no-playlist")
             addOption("--no-mtime")
-            addOption("--no-part")
-            addOption("--force-overwrites")
+            addOption("--continue")
             addOption("--newline")
             applyCommonOptions(this, enableRemoteEjs = enableRemoteEjs, playerClientArgs = playerClientArgs)
 

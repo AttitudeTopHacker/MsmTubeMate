@@ -11,8 +11,8 @@ android {
         applicationId = "com.msmmovin.tubemate"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.3.5"
+        versionCode = 18
+        versionName = "2.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -113,6 +113,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.okhttp)
 
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)

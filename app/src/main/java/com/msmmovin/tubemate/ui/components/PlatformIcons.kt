@@ -59,6 +59,7 @@ fun resolveSiteIconKey(site: SavedSite): String {
     val name = site.name.lowercase()
     return when {
         site.id == "yt" || ("youtube.com" in url && "music." !in url) || name == "youtube" -> "yt"
+        site.id == "google" || "google." in url || name == "google" -> "google"
         site.id == "ytm" || "music.youtube.com" in url || name == "yt music" -> "ytm"
         site.id == "ig" || "instagram.com" in url || name == "instagram" -> "ig"
         site.id == "x" || "x.com" in url || "twitter.com" in url || "twitter" in name -> "x"
@@ -111,6 +112,7 @@ fun PlatformLogoByKey(
 ) {
     when (iconKey) {
         "yt" -> YouTubeBrandLogo(size = size, modifier = modifier)
+        "google" -> GoogleBrandLogo(size = size, modifier = modifier)
         "ytm" -> YouTubeMusicBrandLogo(size = size, modifier = modifier)
         "ig" -> InstagramBrandLogo(size = size, modifier = modifier)
         "x" -> XBrandLogo(size = size, modifier = modifier)
@@ -218,6 +220,75 @@ private fun YouTubeBrandLogo(size: Dp, modifier: Modifier = Modifier) {
             close()
         }
         drawPath(path = triangle, color = Color.White)
+    }
+}
+
+@Composable
+private fun GoogleBrandLogo(size: Dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val corner = w * 0.28f
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset.Zero,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(corner, corner)
+        )
+
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = w * 0.255f
+        val sw = w * 0.145f
+        val arcTopLeft = Offset(cx - r, cy - r)
+        val arcSize = Size(r * 2f, r * 2f)
+        val stroke = Stroke(width = sw, cap = StrokeCap.Butt)
+
+        // Red (top-left -> top-right)
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = 212f,
+            sweepAngle = 108f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Yellow (left)
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 144f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Green (bottom)
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 44f,
+            sweepAngle = 102f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Blue (right lower curve + crossbar)
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -5f,
+            sweepAngle = 52f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = stroke
+        )
+        drawRect(
+            color = Color(0xFF4285F4),
+            topLeft = Offset(cx - sw * 0.04f, cy - sw * 0.42f),
+            size = Size(r + sw * 0.52f, sw * 0.86f)
+        )
     }
 }
 

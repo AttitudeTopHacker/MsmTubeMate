@@ -91,6 +91,7 @@ enum class DownloadStatus(val label: String) {
     EXTRACTING("Preparing stream..."),
     DOWNLOADING("Downloading"),
     MERGING("Merging Video & Audio..."),
+    PAUSED("Paused"),
     COMPLETED("Completed"),
     FAILED("Failed"),
     CANCELED("Canceled")
@@ -119,13 +120,20 @@ data class DownloadItem(
     val playlistIndex: Int = 0,
     val playlistTotal: Int = 0,
     val formatSelector: String = "",
-    val audioQualityArg: String = ""
+    val audioQualityArg: String = "",
+    val supportsResume: Boolean = true,
+    val activeChannels: Int = 1,
+    val wifiOnlyOverride: Boolean = false,
+    val refererUrl: String = "",
+    val userAgent: String = "",
+    val cookie: String = ""
 )
 
 data class DownloadSettings(
     val defaultVideoQuality: String = "ASK",
     val defaultAudioFormat: String = "ASK",
     val maxConcurrentDownloads: Int = 2,
+    val directDownloadChannels: Int = 8, // 0 = Auto (Smart Ramp), 4, 8 (Default), 16, 32
     val minFreeStorageMb: Int = 500, // 0 = Off, 500 MB default, 1024 = 1 GB, 2048 = 2 GB
     val wifiOnly: Boolean = false,
     val fastFragmentDownload: Boolean = true,
@@ -155,4 +163,59 @@ data class SavedSite(
     val isCustom: Boolean = false,
     val iconKey: String = "",
     val customIconPath: String = ""
+)
+
+data class BrowserTabRecord(
+    val id: String,
+    val title: String,
+    val url: String,
+    val hostKey: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class IdmMediaChoice(
+    val id: String,
+    val label: String,
+    val qualityBadge: String,
+    val resolutionText: String,
+    val containerLabel: String,
+    val sizeLabel: String,
+    val sizeBytes: Long = 0L,
+    val isAudio: Boolean = false,
+    val isHlsVariant: Boolean = false,
+    val streamUrl: String = "",
+    val userAgent: String = "",
+    val referer: String = "",
+    val cookie: String = "",
+    val mimeType: String = "",
+    val extension: String = "mp4",
+    val ytFormatOption: MediaFormatOption? = null,
+    val ytExtractionResult: MediaExtractionResult? = null
+)
+
+data class IdmInspectionState(
+    val pageUrl: String = "",
+    val pageTitle: String = "",
+    val isProbing: Boolean = false,
+    val choices: List<IdmMediaChoice> = emptyList(),
+    val errorMessage: String? = null
+)
+
+data class AddLinkProbeState(
+    val url: String = "",
+    val referer: String = "",
+    val isProbing: Boolean = false,
+    val isConnected: Boolean = false,
+    val isExtractableMedia: Boolean = false,
+    val fileName: String = "",
+    val extension: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = -1L,
+    val supportsResume: Boolean? = null,
+    val detectedChannels: Int = 1,
+    val titleHint: String = "",
+    val uploaderHint: String = "",
+    val thumbnailUrl: String = "",
+    val choices: List<IdmMediaChoice> = emptyList(),
+    val errorMessage: String? = null
 )

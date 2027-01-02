@@ -445,6 +445,86 @@ fun DownloadSettingsDialog(
                         }
                     }
 
+                    // IDM+-Style Direct File Download Channels (Auto / 4 / 8 Default / 16 / 32)
+                    item {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val selectedCh = settings.directDownloadChannels
+                                val channelBadge = when (selectedCh) {
+                                    0 -> "Auto (4→16)"
+                                    8 -> "8 Ch (Default)"
+                                    else -> "$selectedCh Channels"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = GlassPalette.EmeraldSuccess,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Fast Download Channels",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GlassPalette.TextPrimary
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(GlassPalette.EmeraldSuccess.copy(alpha = 0.16f))
+                                            .border(1.dp, GlassPalette.EmeraldSuccess.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = channelBadge,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GlassPalette.EmeraldSuccess
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Auto (Smart)",
+                                        4 to "4",
+                                        8 to "8 (Default)",
+                                        16 to "16",
+                                        32 to "32"
+                                    ).forEach { (ch, label) ->
+                                        GlassChip(
+                                            label = label,
+                                            selected = selectedCh == ch,
+                                            onClick = {
+                                                onUpdateSettings { it.copy(directDownloadChannels = ch) }
+                                            }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Resumable files (.ISO, .ZIP, .MKV, .MP4) split into parallel channels. Auto dynamically ramps 4→16 channels based on speed; No-Resume links safely use 1 channel.",
+                                    fontSize = 11.sp,
+                                    color = GlassPalette.TextMuted
+                                )
+                            }
+                        }
+                    }
+
                     // Storage Guard (Auto-Pause on Low Free Space)
                     item {
                         GlassCard(
